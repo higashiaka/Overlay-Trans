@@ -54,6 +54,9 @@ public:
     // 밀린 구간이 많으면 자리가 날 때까지 기다린다.
     void submit(const SpeechSegment& segment, const std::string& audio_session = {}, int64_t source_ended_at_ms = 0);
 
+    // Nonblocking cumulative AlignAtt snapshot. Coalesces queued updates, never drops a final segment.
+    void submit_update(const SpeechSegment& segment, const std::string& audio_session = {}, int64_t source_ended_at_ms = 0);
+
     // 넘긴 구간이 모두 처리될 때까지 기다린다.
     void wait_until_idle();
 

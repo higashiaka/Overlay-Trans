@@ -47,6 +47,12 @@ if(OVERLAY_OPENCL_DLL)
     )
 endif()
 
+if(OVERLAY_BUILD_VAD_TESTS)
+    add_executable(overlay_alignatt_smoke tests/alignatt_smoke.cpp capture/audio_file_reader.cpp)
+    target_include_directories(overlay_alignatt_smoke PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    target_link_libraries(overlay_alignatt_smoke PRIVATE overlay_core mfplat mfreadwrite mfuuid ole32)
+endif()
+
 option(OVERLAY_BUILD_CLI_TESTS "Build CLI translation integration tests" OFF)
 if(OVERLAY_BUILD_CLI_TESTS)
     enable_testing()

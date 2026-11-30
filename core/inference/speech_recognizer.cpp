@@ -1,6 +1,8 @@
 #include "speech_recognizer.h"
 
 #include "whisper_log.h"
+#include "whisper_alignatt.h"
+#include "alignatt_policy.h"
 
 #include <ggml-backend.h>
 #include <whisper.h>
@@ -13,6 +15,7 @@
 #include <string_view>
 #include <thread>
 #include <utility>
+#include <limits>
 
 namespace overlay_trans {
 
@@ -118,6 +121,11 @@ struct SpeechRecognizer::Impl {
     std::mutex context_mutex;
     std::string context_names;   // 방송에 나오는 이름과 용어
     std::string context_recent;  // 직전에 인식한 말
+    uint64_t stream_id = 0;
+    std::vector<whisper_token> committed_tokens;
+    std::string committed_text;
+    std::string stream_language;
+    std::string stream_prompt;
 };
 
 SpeechRecognizer::SpeechRecognizer() : impl_(std::make_unique<Impl>()) {}
@@ -134,7 +142,9 @@ bool SpeechRecognizer::init(const std::filesystem::path& model_path, const SttCo
     whisper_context_params params = whisper_context_default_params();
     params.use_gpu = config.use_gpu && !gpu_is_opencl();
     params.gpu_device = find_whisper_gpu_index(config.gpu_device);
-    impl_->context = whisper_init_from_file_with_params(model_path.string().c_str(), params);
+    impl_->context = config.alignatt
+        ? overlay_whisper_alignatt_init(model_path.string().c_str(), params)
+        : whisper_init_from_file_with_params(model_path.string().c_str(), params);
     if (impl_->context == nullptr) {
         return false;
     }
@@ -155,6 +165,25 @@ void SpeechRecognizer::set_language(std::string language) {
 }
 
 std::string SpeechRecognizer::transcribe(std::span<const float> samples, std::stop_token stop) {
+    return transcribe_impl(samples, stop, false, true);
+}
+
+bool SpeechRecognizer::alignatt_enabled() const { return impl_->config.alignatt; }
+
+std::string SpeechRecognizer::transcribe_incremental(std::span<const float> samples, uint64_t stream_id,
+                                                    bool final, std::stop_token stop) {
+    if (stream_id != impl_->stream_id) {
+        impl_->stream_id = stream_id;
+        impl_->committed_tokens.clear();
+        impl_->committed_text.clear();
+        impl_->stream_language.clear();
+        impl_->stream_prompt.clear();
+    }
+    return transcribe_impl(samples, stop, true, final);
+}
+
+std::string SpeechRecognizer::transcribe_impl(std::span<const float> samples, std::stop_token stop,
+                                            bool streaming, bool final) {
     whisper_full_params params = whisper_full_default_params(WHISPER_SAMPLING_GREEDY);
     std::string language;
     // 고정 어휘 힌트, 방송 이름과 용어, 직전에 인식한 말 순서로 붙인다. whisper는 앞선 말로 읽으므로 직전 말을 맨 뒤에 둔다.
@@ -174,6 +203,11 @@ std::string SpeechRecognizer::transcribe(std::span<const float> samples, std::st
         }
     }
     params.language = language.c_str();
+    if (streaming && !impl_->stream_language.empty()) {
+        language = impl_->stream_language;
+        params.language = language.c_str();
+    }
+    if (streaming && !impl_->committed_tokens.empty()) prompt = impl_->stream_prompt;
     if (!prompt.empty()) {
         params.initial_prompt = prompt.c_str();
     }
@@ -183,6 +217,8 @@ std::string SpeechRecognizer::transcribe(std::span<const float> samples, std::st
     params.no_timestamps = true;
     params.single_segment = true;
     params.print_progress = false;
+    // Stable-prefix forcing requires a deterministic single hypothesis, without temperature fallback.
+    if (streaming) params.temperature_inc = 0;
     if (impl_->config.audio_context > 0) {
         const int needed = static_cast<int>(samples.size() / SAMPLES_PER_AUDIO_CONTEXT) + 1;
         params.audio_ctx = std::min(std::max(impl_->config.audio_context, needed),
@@ -194,6 +230,7 @@ std::string SpeechRecognizer::transcribe(std::span<const float> samples, std::st
         int max_tokens;
         bool timed_out = false;
         bool repeating = false;
+        const std::vector<whisper_token>* committed = nullptr;
     };
     const uint32_t time_limit_ms = impl_->config.time_limit_ms;
     const double seconds = static_cast<double>(samples.size()) / SAMPLE_RATE;
@@ -202,12 +239,18 @@ std::string SpeechRecognizer::transcribe(std::span<const float> samples, std::st
                                ? std::chrono::steady_clock::now() + std::chrono::milliseconds(time_limit_ms)
                                : std::chrono::steady_clock::time_point::max(),
                            MAX_TOKENS_BASE + static_cast<int>(MAX_TOKENS_PER_SECOND * seconds)};
+    if (streaming) abort_state.committed = &impl_->committed_tokens;
     // 말소리가 뚜렷하지 않은 구간에서는 whisper가 같은 글자를 한도(220토큰)까지 되풀이하고, 결과가 이상하다고 보고
     // 설정을 바꿔 여러 번 다시 시도한다. 1초 남짓한 구간에 10초 넘게 걸리는 일이 있었다.
     // 발화 길이에 비해 토큰이 지나치게 많아지면 되풀이하는 것으로 보고 그 구간의 인식을 그만둔다.
-    params.logits_filter_callback = [](whisper_context*, whisper_state*, const whisper_token_data*, int token_count,
-                                       float*, void* data) {
+    params.logits_filter_callback = [](whisper_context* ctx, whisper_state*, const whisper_token_data*, int token_count,
+                                       float* logits, void* data) {
         auto* state = static_cast<AbortState*>(data);
+        if (state->committed && size_t(token_count) < state->committed->size()) {
+            const auto token = (*state->committed)[token_count];
+            std::fill(logits, logits + whisper_n_vocab(ctx), -std::numeric_limits<float>::infinity());
+            logits[token] = 0;
+        }
         if (token_count >= state->max_tokens) {
             state->repeating = true;
         }
@@ -227,7 +270,10 @@ std::string SpeechRecognizer::transcribe(std::span<const float> samples, std::st
     };
     params.abort_callback_user_data = &abort_state;
 
-    const int result = whisper_full(impl_->context, params, samples.data(), static_cast<int>(samples.size()));
+    std::vector<int> peaks;
+    const int result = streaming
+        ? overlay_whisper_alignatt_full(impl_->context, params, samples.data(), static_cast<int>(samples.size()), !final, peaks)
+        : whisper_full(impl_->context, params, samples.data(), static_cast<int>(samples.size()));
     mute_whisper_log_on_this_thread(false);
     if (abort_state.timed_out && !stop.stop_requested()) {
         std::fprintf(stderr, "Speech recognition took longer than %u ms and was stopped.\n", time_limit_ms);
@@ -237,9 +283,16 @@ std::string SpeechRecognizer::transcribe(std::span<const float> samples, std::st
     }
 
     std::string text;
+    std::vector<whisper_token> tokens;
     const int segment_count = whisper_full_n_segments(impl_->context);
     for (int i = 0; i < segment_count; ++i) {
         text += whisper_full_get_segment_text(impl_->context, i);
+        if (streaming) {
+            for (int j = 0; j < whisper_full_n_tokens(impl_->context, i); ++j) {
+                const auto token = whisper_full_get_token_id(impl_->context, i, j);
+                if (token < whisper_token_eot(impl_->context)) tokens.push_back(token);
+            }
+        }
     }
 
     // whisper.cpp는 텍스트 앞에 공백을 붙여 돌려준다.
@@ -261,6 +314,34 @@ std::string SpeechRecognizer::transcribe(std::span<const float> samples, std::st
         if (spoken == phrase) {
             return {};
         }
+    }
+    if (streaming) {
+        if (tokens.size() < impl_->committed_tokens.size() ||
+            !std::equal(impl_->committed_tokens.begin(), impl_->committed_tokens.end(), tokens.begin())) return {};
+        if (final) peaks.resize(tokens.size(), 0);
+        if (peaks.size() != tokens.size()) return {};
+        size_t accepted = alignatt_prefix(peaks, impl_->committed_tokens.size(),
+            static_cast<int>(samples.size() / SAMPLES_PER_AUDIO_CONTEXT), impl_->config.alignatt_guard_frames, final);
+        // Byte-level BPE can split a UTF-8 character. Keep incomplete codepoints for the next snapshot.
+        std::vector<std::string> pieces;
+        for (size_t i = 0; i < accepted; ++i) {
+            pieces.emplace_back(whisper_token_to_str(impl_->context, tokens[i]));
+        }
+        accepted = alignatt_utf8_prefix(pieces, accepted);
+        if (accepted < impl_->committed_tokens.size()) return {};
+        std::string committed;
+        for (size_t i = 0; i < accepted; ++i) committed += pieces[i];
+        // Only strip initial whitespace; retain separators at incremental boundaries.
+        committed.erase(0, committed.find_first_not_of(' '));
+        if (!committed.starts_with(impl_->committed_text)) return {};
+        std::string delta = committed.substr(impl_->committed_text.size());
+        impl_->committed_tokens.assign(tokens.begin(), tokens.begin() + accepted);
+        impl_->committed_text = std::move(committed);
+        if (!impl_->committed_tokens.empty()) {
+            impl_->stream_language = whisper_lang_str(whisper_full_lang_id(impl_->context));
+            impl_->stream_prompt = prompt;
+        }
+        return delta;
     }
     return text;
 }
