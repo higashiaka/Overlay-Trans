@@ -23,6 +23,8 @@ struct SttConfig {
     // 인식 하나에 쓸 수 있는 최대 시간(ms). 넘으면 그 구간의 인식을 그만두고 빈 문자열을 반환한다. 0이면 제한하지 않는다.
     // 웃음소리 같은 구간에서 whisper가 같은 글자를 되풀이하다 여러 번 다시 시도하면 수십 초가 걸리는 일이 있다.
     uint32_t time_limit_ms = 0;
+    bool alignatt = false;
+    int alignatt_guard_frames = 20;  // 20ms/frame; trailing 400ms is held until more audio arrives
 };
 
 // whisper.cpp로 발화 구간을 텍스트로 변환한다.
@@ -49,9 +51,16 @@ public:
     // stop으로 중단을 요청하면 하던 계산 단계까지만 마치고 빈 문자열을 반환한다.
     std::string transcribe(std::span<const float> samples, std::stop_token stop = {});
 
+    // Cumulative snapshots of one bounded VAD utterance. Returns newly committed text only.
+    // final releases the held suffix. Call only from the recognition thread.
+    std::string transcribe_incremental(std::span<const float> samples, uint64_t stream_id,
+                                      bool final, std::stop_token stop = {});
+    bool alignatt_enabled() const;
+
 private:
     struct Impl;
     std::unique_ptr<Impl> impl_;
+    std::string transcribe_impl(std::span<const float> samples, std::stop_token stop, bool streaming, bool final);
 };
 
 }  // namespace overlay_trans

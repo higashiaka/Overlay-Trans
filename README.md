@@ -271,6 +271,16 @@ $ ./build/windows-x64/windows/Release/OverlayTransWin.exe --language ja --stream
 # 인식 시간이 1/3 정도로 줄지만 인식 결과가 일부 달라짐. 발화가 더 길면 그 발화만 자동으로 늘림. 0이면 모델 전체를 계산
 $ ./build/windows-x64/windows/Release/OverlayTransWin.exe --language ja --stt-audio-ctx 0
 
+# 쉼 없이 이어지는 발화를 최대 3초마다 STT로 넘겨 자막을 앞당기는 실험 (기본은 6000ms, 범위 1000~30000ms)
+# 최근의 약한 말소리 경계에서 자르므로 단어 중간이 잘릴 수 있음. 짧을수록 인식 호출과 문맥 손실이 늘어남
+# 32ms VAD 창과 시작 여유 오디오가 추가될 수 있으며, 실제 자막 지연에는 STT와 번역 시간이 더해짐
+$ ./build/windows-x64/windows/Release/OverlayTransWin.exe --language ja --stt-max-buffer-ms 3000
+
+# AlignAtt 실험: 발화 중 1초마다 인식하고, 실제 cross-attention이 끝 400ms를 참조하는 토큰부터 보류
+# 다음 오디오에서는 이미 확정한 토큰을 고정하고 이어서 인식. 기본 off; 전체 가설+attention 재계산 비용이 추가됨
+$ ./build/windows-x64/windows/Release/OverlayTransWin.exe --language ja --stt-alignatt on
+# 구현 범위와 검증 방법: docs/stt-streaming.md
+
 # 시작한 뒤 콘솔 창을 숨기고 알림 영역 아이콘으로만 둠 (설치본은 기본으로 켜짐). 아이콘 메뉴로 다시 볼 수 있음
 $ ./build/windows-x64/windows/Release/OverlayTransWin.exe --language ja --background on
 

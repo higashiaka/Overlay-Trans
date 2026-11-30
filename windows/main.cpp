@@ -90,6 +90,10 @@ struct Options {
     // STT가 한 번에 계산하는 길이(한 칸에 20ms). 발화는 길어야 6초 남짓이므로 모델 기본값(1500칸=30초)의
     // 절반으로 줄여 인식 시간을 1/3로 줄인다. 0이면 모델 기본값을 쓴다.
     int stt_audio_context = 768;
+    // 쉼 없는 발화를 STT로 넘기는 최대 대기 길이. 짧게 하면 지연과 문맥 길이를 맞바꾼다.
+    uint32_t stt_max_buffer_ms = 6000;
+    bool valid_stt_buffer = true;
+    bool alignatt = false;
 };
 
 // 콘솔 출력 코드 페이지(UTF-8)에 맞춰 경로를 문자열로 바꾼다.
@@ -115,6 +119,9 @@ std::filesystem::path default_models_folder() {
 
 Options parse_options(int argc, wchar_t** argv) {
     Options options;
+    if (argc > 1 && std::wstring_view(argv[argc - 1]) == L"--stt-max-buffer-ms") {
+        options.valid_stt_buffer = false;
+    }
     for (int i = 1; i + 1 < argc; i += 2) {
         const std::wstring_view name = argv[i];
         const std::wstring_view value = argv[i + 1];
@@ -164,6 +171,14 @@ Options parse_options(int argc, wchar_t** argv) {
             options.gpu_device = static_cast<int>(std::wcstol(argv[i + 1], nullptr, 10));
         } else if (name == L"--stt-audio-ctx") {
             options.stt_audio_context = static_cast<int>(std::wcstol(argv[i + 1], nullptr, 10));
+        } else if (name == L"--stt-max-buffer-ms") {
+            wchar_t* end = nullptr;
+            const long milliseconds = std::wcstol(argv[i + 1], &end, 10);
+            options.valid_stt_buffer = end != argv[i + 1] && *end == L'\0' &&
+                                       milliseconds >= 1000 && milliseconds <= 30000;
+            if (options.valid_stt_buffer) options.stt_max_buffer_ms = static_cast<uint32_t>(milliseconds);
+        } else if (name == L"--stt-alignatt") {
+            options.alignatt = value == L"on";
         } else if (name == L"--llm-gpu-layers") {
             options.llm_gpu_layers = static_cast<int>(std::wcstol(argv[i + 1], nullptr, 10));
         }
@@ -545,6 +560,14 @@ int wmain(int argc, wchar_t** argv) {
     std::printf("OverLay-Trans %s\n", OVERLAY_TRANS_VERSION);
 
     Options options = parse_options(argc, argv);
+    if (!options.valid_stt_buffer) {
+        std::fprintf(stderr, "--stt-max-buffer-ms must be an integer between 1000 and 30000.\n");
+        return 1;
+    }
+    if (options.alignatt && options.stt_max_buffer_ms > 15000) {
+        std::fprintf(stderr, "AlignAtt requires --stt-max-buffer-ms <= 15000 to keep one decoder window.\n");
+        return 1;
+    }
     const TranslationSettings saved_settings = load_translation_settings();
     if (std::filesystem::exists(translation_settings_path())) {
         options.language = saved_settings.source_language;
@@ -556,8 +579,17 @@ int wmain(int argc, wchar_t** argv) {
     }
     const CaptureConfig config;
     VadConfig vad_config;
-    if (!options.early_stt) {
+    vad_config.max_speech_ms = options.stt_max_buffer_ms;
+    // 짧은 버퍼에서도 앞부분 대부분을 잘라내지 않도록 뒤쪽 절반 안에서 경계를 찾는다.
+    if (vad_config.forced_cut_lookback_ms > vad_config.max_speech_ms / 2) {
+        vad_config.forced_cut_lookback_ms = vad_config.max_speech_ms / 2;
+    }
+    if (!options.early_stt || options.alignatt) {
         vad_config.early_silence_ms = 0;
+    }
+    if (options.alignatt) {
+        vad_config.stream_interval_ms = 1000;
+        std::printf("AlignAtt enabled: 1000 ms snapshots, 20-frame trailing guard.\n");
     }
 
     SpeechRecognizer recognizer;
@@ -569,6 +601,7 @@ int wmain(int argc, wchar_t** argv) {
         .audio_context = options.stt_audio_context,
         // 파일은 실제 속도와 상관없이 처리하므로 제한하지 않는다.
         .time_limit_ms = options.input_file.empty() ? LIVE_STT_TIME_LIMIT_MS : 0,
+        .alignatt = options.alignatt,
     };
     if (!recognizer.init(options.stt_model, stt_config)) {
         std::fprintf(stderr, "Failed to load STT model: %s\n", to_utf8(options.stt_model).c_str());
@@ -955,6 +988,9 @@ int wmain(int argc, wchar_t** argv) {
         },
         .on_pause = [&](std::span<const float> samples) { worker.begin_early(samples); },
         .on_resume = [&] { worker.cancel_early(); },
+        .on_update = [&](const SpeechSegment& segment) {
+            worker.submit_update(segment, processing_session, processing_ended_at_ms);
+        },
     };
     const bool vad_ready = vad.init(options.vad_model, vad_config, vad_callbacks);
     if (!vad_ready) {
