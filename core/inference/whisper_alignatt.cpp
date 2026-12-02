@@ -35,7 +35,7 @@ whisper_context* overlay_whisper_alignatt_init(const char* path, whisper_context
 }
 
 int overlay_whisper_alignatt_full(whisper_context* ctx, whisper_full_params params,
-    const float* samples, int count, bool extract_attention, std::vector<int>& peaks) {
+    const float* samples, int count, bool extract_attention, size_t committed, std::vector<int>& peaks) {
     peaks.clear();
     // Masks/scheduler were initialized with attention enabled. Skip upstream DTW;
     // only the replay below needs the selected heads.
@@ -74,7 +74,10 @@ int overlay_whisper_alignatt_full(whisper_context* ctx, whisper_full_params para
             if (token.id < whisper_token_eot(ctx)) { tokens.push_back(token.id); ++text_count; }
         }
     }
-    if (text_count == 0) return 0;
+    if (size_t(text_count) <= committed) {
+        peaks.assign(text_count, -1); // The recognizer checks the committed prefix before using these.
+        return 0;
+    }
     if (tokens.size() > size_t(whisper_n_text_ctx(ctx))) return -1;
     const int64_t encode_us = state.t_encode_us - encode_before;
     const int64_t decode_us = state.t_decode_us + state.t_batchd_us + state.t_prompt_us - decode_before;
@@ -90,13 +93,18 @@ int overlay_whisper_alignatt_full(whisper_context* ctx, whisper_full_params para
     ggml_backend_tensor_get(tensor, attention.data(), 0, attention.size() * sizeof(float));
     // Encoder frames are 20ms. Exclude padding; it must never count as future speech.
     const int frames = std::min(count / 320, static_cast<int>(tensor->ne[1]));
+    // Normalize over the original query set, but filter only tokens that can still be committed.
+    const int first_uncommitted = static_cast<int>(committed);
     peaks = overlay_trans::alignatt_peaks(attention, static_cast<int>(tensor->ne[0]),
-        static_cast<int>(tensor->ne[1]), static_cast<int>(tensor->ne[2]), frames, first_query, text_count);
+        static_cast<int>(tensor->ne[1]), static_cast<int>(tensor->ne[2]), frames,
+        first_query + first_uncommitted, text_count - first_uncommitted);
+    if (peaks.size() != size_t(text_count - first_uncommitted)) return -1;
+    peaks.insert(peaks.begin(), committed, -1);
     if (params.abort_callback && params.abort_callback(params.abort_callback_user_data)) return -1;
     if (profile) {
         std::fprintf(stderr, "AlignAtt profile: audio_ms=%d tokens=%d encode_ms=%.3f decode_ms=%.3f attention_ms=%.3f\n",
             count / 16, text_count, encode_us / 1000.0, decode_us / 1000.0,
             (ggml_time_us() - attention_started_us) / 1000.0);
     }
-    return peaks.size() == size_t(text_count) ? 0 : -1;
+    return 0;
 }
