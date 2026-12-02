@@ -24,6 +24,7 @@ struct RecognizedSpeech {
     size_t batched_segments = 1;
     std::string audio_session;
     int64_t source_ended_at_ms = 0;
+    uint64_t stream_id = 0;
 };
 
 // 발화 구간을 별도 스레드에서 차례대로 인식한다.
