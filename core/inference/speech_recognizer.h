@@ -24,6 +24,7 @@ struct SttConfig {
     // 웃음소리 같은 구간에서 whisper가 같은 글자를 되풀이하다 여러 번 다시 시도하면 수십 초가 걸리는 일이 있다.
     uint32_t time_limit_ms = 0;
     bool alignatt = false;
+    bool alignatt_word_boundaries = false;
     int alignatt_guard_frames = 20;  // 20ms/frame; trailing 400ms is held until more audio arrives
 };
 
