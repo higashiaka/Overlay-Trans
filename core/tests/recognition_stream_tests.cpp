@@ -42,10 +42,12 @@ int main() {
     std::vector<std::string> text;
     std::vector<uint32_t> gaps;
     std::vector<int64_t> timestamps;
+    std::vector<uint64_t> stream_ids;
     RecognitionWorker worker(recognizer, [&](const RecognizedSpeech& speech) {
         text.push_back(speech.text);
         gaps.push_back(speech.silence_before_ms);
         timestamps.push_back(speech.source_ended_at_ms);
+        stream_ids.push_back(speech.stream_id);
         CHECK(speech.audio_session == "session");
     });
     std::vector<float> samples(64, 0.5f);
@@ -72,5 +74,6 @@ int main() {
     CHECK(text == std::vector<std::string>({"16", "48", "64", "32"}));
     CHECK(gaps == std::vector<uint32_t>({SpeechSegment::NO_PREVIOUS_SEGMENT, 0, 0, 500}));
     CHECK(timestamps == std::vector<int64_t>({1000, 3000, 4000, 5000}));
+    CHECK(stream_ids == std::vector<uint64_t>({1, 1, 1, 2}));
     std::puts("Recognition streaming queue tests passed");
 }

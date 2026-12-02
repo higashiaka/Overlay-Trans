@@ -101,7 +101,7 @@ void RecognitionWorker::Impl::run(std::stop_token stop) {
                 lock.unlock();
                 if (!recognizer.alignatt_enabled() || !text.empty()) {
                     on_result({job.samples, std::move(text), job.speech_ended_at, recognition_time, started_early,
-                               gap, 1, job.audio_session, job.source_ended_at_ms});
+                               gap, 1, job.audio_session, job.source_ended_at_ms, job.stream_id});
                 }
                 lock.lock();
             }
@@ -173,6 +173,7 @@ void RecognitionWorker::submit(const SpeechSegment& segment, const std::string& 
             early.silence_before_ms = segment.silence_before_ms;
             early.audio_session = audio_session;
             early.source_ended_at_ms = source_end;
+            early.stream_id = segment.stream_id;
             early.state = JobState::Confirmed;
             impl_->changed.notify_all();
             return;

@@ -782,6 +782,7 @@ int wmain(int argc, wchar_t** argv) {
     }
 
     const bool is_live = options.input_file.empty();
+    const bool trace_alignatt = !read_environment_variable("OVERLAY_ALIGNATT_REPLAY_TRACE").empty();
     OpenSentence sentence;
     // 음성 인식에 함께 알려 줄 맥락. 방송 이름과 용어, 직전에 인식한 말.
     std::string stt_names;
@@ -965,6 +966,14 @@ int wmain(int argc, wchar_t** argv) {
         if (!translation.empty()) {
             sentence.translation = translation;
             sentence.subtitle = publish_subtitle(translation, true);
+            if (trace_alignatt && speech.source_ended_at_ms > 0 && first_shown_at) {
+                const auto published_at = Clock::now();
+                std::fprintf(stderr, "alignatt_publish %llu %lld %lld %lld\n",
+                    static_cast<unsigned long long>(speech.stream_id),
+                    static_cast<long long>(speech.source_ended_at_ms),
+                    to_ms(*first_shown_at - speech.speech_ended_at),
+                    to_ms(published_at - speech.speech_ended_at));
+            }
         }
     };
     TranslationWorker translations(translate_speech);
@@ -984,6 +993,11 @@ int wmain(int argc, wchar_t** argv) {
     VadSegmenter vad;
     const VadCallbacks vad_callbacks{
         .on_segment = [&](const SpeechSegment& segment) {
+            if (trace_alignatt && processing_ended_at_ms > 0) {
+                std::fprintf(stderr, "alignatt_segment %llu %lld\n",
+                    static_cast<unsigned long long>(segment.stream_id),
+                    static_cast<long long>(processing_ended_at_ms - segment.waited_ms));
+            }
             worker.submit(segment, processing_session, processing_ended_at_ms);
         },
         .on_pause = [&](std::span<const float> samples) { worker.begin_early(samples); },
