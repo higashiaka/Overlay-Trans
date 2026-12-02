@@ -84,3 +84,13 @@ ctest --test-dir build/settings-debug/windows -C Debug --output-on-failure
 `extension/tests/viewer-browser.cjs`는 Playwright Core와 Chromium을 사용하는 선택적 브라우저 검증이다. `PLAYWRIGHT_MODULE`에 설치된 모듈 경로, `CHROMIUM_PATH`에 Chromium 실행 파일을 지정한다. 캡처 API만 합성 스트림으로 대체하고 실제 AudioWorklet, MediaRecorder, MSE, PCM HTTP 전송, 자막 표시, 모드 전환, 캡처 해제를 검증한다. 실제 방송 사이트의 캡처 권한·DRM·장시간 재생·음성 번역 품질은 별도 현장 검증 대상이다.
 
 참고: [Chrome tabCapture](https://developer.chrome.com/docs/extensions/reference/api/tabCapture), [MediaRecorder](https://developer.mozilla.org/en-US/docs/Web/API/MediaRecorder), [SourceBuffer.appendBuffer](https://developer.mozilla.org/en-US/docs/Web/API/SourceBuffer/appendBuffer).
+
+### 브라우저 재검증 (#78)
+
+| 브라우저 | 합성 스트림 결과 | 목표 / 표시된 실제 지연 |
+| --- | --- | --- |
+| Edge 158.0.4370.45 | 통과, 오디오 청크 80개, 오류 0건 | 2.0 / 2.6초 |
+| Chrome for Testing 159.0.8154.6 | 통과, 오디오 청크 80개, 오류 0건 | 2.0 / 2.6초 |
+| 설치된 Chrome 157.0.8103.79 | 테스트용 프로필 시작 단계에서 종료 | 측정 불가 |
+
+확장 단위 테스트 9개도 통과했다. 위의 실제 지연은 시청 창이 표시한 값이다. Twitch, YouTube, 사용자 지정 사이트 각각의 실제 캡처, DRM, 1시간 재생, 자원 해제와 WASAPI 복귀는 현장 검증으로 남아 있다.
