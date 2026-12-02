@@ -18,4 +18,8 @@ size_t alignatt_prefix(const std::vector<int>& peaks, size_t committed,
 // Byte BPE tokens may end inside a Unicode character; return the last complete token boundary.
 size_t alignatt_utf8_prefix(const std::vector<std::string>& pieces, size_t accepted);
 
+// Keep an ambiguous trailing word or clause for the next snapshot.
+size_t alignatt_word_prefix(const std::vector<std::string>& pieces, size_t accepted,
+    size_t committed, const std::string& language);
+
 }  // namespace overlay_trans

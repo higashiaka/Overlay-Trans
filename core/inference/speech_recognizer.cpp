@@ -324,11 +324,19 @@ std::string SpeechRecognizer::transcribe_impl(std::span<const float> samples, st
             static_cast<int>(samples.size() / SAMPLES_PER_AUDIO_CONTEXT), impl_->config.alignatt_guard_frames, final);
         // Byte-level BPE can split a UTF-8 character. Keep incomplete codepoints for the next snapshot.
         std::vector<std::string> pieces;
-        for (size_t i = 0; i < accepted; ++i) {
+        const bool hold_word = impl_->config.alignatt_word_boundaries && !final;
+        const size_t piece_count = std::min(tokens.size(), accepted + (hold_word ? 1 : 0));
+        for (size_t i = 0; i < piece_count; ++i) {
             pieces.emplace_back(whisper_token_to_str(impl_->context, tokens[i]));
         }
         accepted = alignatt_utf8_prefix(pieces, accepted);
         if (accepted < impl_->committed_tokens.size()) return {};
+        if (hold_word) {
+            const char* detected_language = whisper_lang_str(whisper_full_lang_id(impl_->context));
+            if (detected_language) {
+                accepted = alignatt_word_prefix(pieces, accepted, impl_->committed_tokens.size(), detected_language);
+            }
+        }
         std::string committed;
         for (size_t i = 0; i < accepted; ++i) committed += pieces[i];
         // Only strip initial whitespace; retain separators at incremental boundaries.

@@ -94,6 +94,7 @@ struct Options {
     uint32_t stt_max_buffer_ms = 6000;
     bool valid_stt_buffer = true;
     bool alignatt = false;
+    bool alignatt_word_boundaries = false;
 };
 
 // 콘솔 출력 코드 페이지(UTF-8)에 맞춰 경로를 문자열로 바꾼다.
@@ -179,6 +180,8 @@ Options parse_options(int argc, wchar_t** argv) {
             if (options.valid_stt_buffer) options.stt_max_buffer_ms = static_cast<uint32_t>(milliseconds);
         } else if (name == L"--stt-alignatt") {
             options.alignatt = value == L"on";
+        } else if (name == L"--stt-alignatt-word-boundaries") {
+            options.alignatt_word_boundaries = value == L"on";
         } else if (name == L"--llm-gpu-layers") {
             options.llm_gpu_layers = static_cast<int>(std::wcstol(argv[i + 1], nullptr, 10));
         }
@@ -602,6 +605,7 @@ int wmain(int argc, wchar_t** argv) {
         // 파일은 실제 속도와 상관없이 처리하므로 제한하지 않는다.
         .time_limit_ms = options.input_file.empty() ? LIVE_STT_TIME_LIMIT_MS : 0,
         .alignatt = options.alignatt,
+        .alignatt_word_boundaries = options.alignatt_word_boundaries,
     };
     if (!recognizer.init(options.stt_model, stt_config)) {
         std::fprintf(stderr, "Failed to load STT model: %s\n", to_utf8(options.stt_model).c_str());
