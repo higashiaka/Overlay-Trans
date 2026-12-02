@@ -2,15 +2,29 @@
 #include "capture/audio_file_reader.h"
 #include <algorithm>
 #include <cstdio>
+#include <string_view>
 #include <vector>
 
 int wmain(int argc, wchar_t** argv) {
     using namespace overlay_trans;
-    if (argc != 3) { std::fprintf(stderr, "usage: overlay_alignatt_smoke MODEL AUDIO\n"); return 2; }
+    if (argc != 3 && argc != 5) {
+        std::fprintf(stderr, "usage: overlay_alignatt_smoke MODEL AUDIO [en|ja cpu|gpu]\n");
+        return 2;
+    }
     SpeechRecognizer recognizer;
     SttConfig config;
     config.language = "en";
     config.use_gpu = false;
+    if (argc == 5) {
+        const std::wstring_view language = argv[3];
+        const std::wstring_view device = argv[4];
+        if ((language != L"en" && language != L"ja") || (device != L"cpu" && device != L"gpu")) {
+            std::fprintf(stderr, "Expected language en or ja and device cpu or gpu\n");
+            return 2;
+        }
+        config.language = language == L"ja" ? "ja" : "en";
+        config.use_gpu = device == L"gpu";
+    }
     config.audio_context = 384;
     config.alignatt = true;
     if (!recognizer.init(argv[1], config)) return 1;
@@ -32,9 +46,16 @@ int wmain(int argc, wchar_t** argv) {
     std::printf("final: %s\n", complete.c_str());
     if (partials == 0 || complete.empty()) { std::fprintf(stderr, "No incremental output\n"); return 1; }
     // Same complete snapshot cannot re-emit already committed text.
-    if (!recognizer.transcribe_incremental(samples, 1, true).empty()) return 1;
+    const auto repeated = recognizer.transcribe_incremental(samples, 1, true);
+    if (!repeated.empty()) {
+        std::fprintf(stderr, "Repeated final emitted text: %s\n", repeated.c_str());
+        return 1;
+    }
     // A new utterance must release the state and recognize the same audio again.
     const auto restarted = recognizer.transcribe_incremental(samples, 2, true);
-    if (restarted.empty()) return 1;
+    if (restarted.empty()) {
+        std::fprintf(stderr, "New utterance produced no final text\n");
+        return 1;
+    }
     std::puts("AlignAtt model smoke passed");
 }
