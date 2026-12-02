@@ -20,6 +20,7 @@ int main() {
     CHECK(peaks.size() == 2);
     CHECK(peaks[0] < 8);
     CHECK(peaks[1] >= 16 && peaks[1] < content); // padding must be excluded
+    CHECK(alignatt_peaks(attention, queries, frames, heads, content, 1, 1) == std::vector<int>({peaks[1]}));
     CHECK(alignatt_prefix(peaks, 0, content, 8, false) == 1);
     CHECK(alignatt_prefix(peaks, 1, content, 8, false) == 1);
     CHECK(alignatt_prefix(peaks, 1, content, 8, true) == 2);

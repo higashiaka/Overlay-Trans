@@ -272,7 +272,8 @@ std::string SpeechRecognizer::transcribe_impl(std::span<const float> samples, st
 
     std::vector<int> peaks;
     const int result = streaming
-        ? overlay_whisper_alignatt_full(impl_->context, params, samples.data(), static_cast<int>(samples.size()), !final, peaks)
+        ? overlay_whisper_alignatt_full(impl_->context, params, samples.data(), static_cast<int>(samples.size()),
+                                       !final, impl_->committed_tokens.size(), peaks)
         : whisper_full(impl_->context, params, samples.data(), static_cast<int>(samples.size()));
     mute_whisper_log_on_this_thread(false);
     if (abort_state.timed_out && !stop.stop_requested()) {
