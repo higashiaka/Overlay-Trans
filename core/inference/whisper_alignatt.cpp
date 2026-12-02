@@ -4,6 +4,8 @@
 #include "whisper_alignatt.h"
 #include "alignatt_policy.h"
 
+#include <cstdlib>
+
 whisper_context* overlay_whisper_alignatt_init(const char* path, whisper_context_params params) {
     params.flash_attn = false; // the fused kernel does not expose attention weights
     params.dtw_token_timestamps = true;
@@ -42,6 +44,10 @@ int overlay_whisper_alignatt_full(whisper_context* ctx, whisper_full_params para
         bool original;
         ~Restore() { value = original; }
     } restore{ctx->params.dtw_token_timestamps, ctx->params.dtw_token_timestamps};
+    static const bool profile = std::getenv("OVERLAY_ALIGNATT_PROFILE") != nullptr;
+    auto& state = *ctx->state;
+    const int64_t encode_before = state.t_encode_us;
+    const int64_t decode_before = state.t_decode_us + state.t_batchd_us + state.t_prompt_us;
     ctx->params.dtw_token_timestamps = false;
     const int result = whisper_full(ctx, params, samples, count);
     ctx->params.dtw_token_timestamps = restore.original;
@@ -70,7 +76,9 @@ int overlay_whisper_alignatt_full(whisper_context* ctx, whisper_full_params para
     }
     if (text_count == 0) return 0;
     if (tokens.size() > size_t(whisper_n_text_ctx(ctx))) return -1;
-    auto& state = *ctx->state;
+    const int64_t encode_us = state.t_encode_us - encode_before;
+    const int64_t decode_us = state.t_decode_us + state.t_batchd_us + state.t_prompt_us - decode_before;
+    const int64_t attention_started_us = profile ? ggml_time_us() : 0;
     whisper_kv_cache_clear(state.kv_self);
     whisper_batch_prep_legacy(state.batch, tokens.data(), static_cast<int>(tokens.size()), 0, 0);
     state.aheads_cross_QKs = nullptr;
@@ -85,5 +93,10 @@ int overlay_whisper_alignatt_full(whisper_context* ctx, whisper_full_params para
     peaks = overlay_trans::alignatt_peaks(attention, static_cast<int>(tensor->ne[0]),
         static_cast<int>(tensor->ne[1]), static_cast<int>(tensor->ne[2]), frames, first_query, text_count);
     if (params.abort_callback && params.abort_callback(params.abort_callback_user_data)) return -1;
+    if (profile) {
+        std::fprintf(stderr, "AlignAtt profile: audio_ms=%d tokens=%d encode_ms=%.3f decode_ms=%.3f attention_ms=%.3f\n",
+            count / 16, text_count, encode_us / 1000.0, decode_us / 1000.0,
+            (ggml_time_us() - attention_started_us) / 1000.0);
+    }
     return peaks.size() == size_t(text_count) ? 0 : -1;
 }
