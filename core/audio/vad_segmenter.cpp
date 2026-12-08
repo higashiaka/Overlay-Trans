@@ -44,6 +44,8 @@ struct VadSegmenter::Impl {
     bool has_previous = false;    // 직전에 내보낸 구간이 있는지
     uint32_t silence_before_ms = SpeechSegment::NO_PREVIOUS_SEGMENT;  // 진행 중인 발화 앞의 무음 길이
     bool in_speech = false;
+    uint64_t stream_id = 0;
+    size_t last_update_samples = 0;
 
     void on_window(const float* window, float probability);
     void cancel_pause();
@@ -64,6 +66,8 @@ void VadSegmenter::Impl::on_window(const float* window, float probability) {
         }
 
         in_speech = true;
+        ++stream_id;
+        last_update_samples = 0;
         silence_before_ms = has_previous ? samples_to_ms(gap_samples) : SpeechSegment::NO_PREVIOUS_SEGMENT;
         silence_samples = 0;
         lead_samples = pre_roll.size();
@@ -97,6 +101,12 @@ void VadSegmenter::Impl::on_window(const float* window, float probability) {
         paused_samples = segment.size();
         callbacks.on_pause(std::span<const float>(segment.data(), paused_samples));
     }
+    if (in_speech && config.stream_interval_ms && callbacks.on_update &&
+        segment.size() - lead_samples >= ms_to_samples(config.stream_interval_ms) &&
+        segment.size() - last_update_samples >= ms_to_samples(config.stream_interval_ms)) {
+        last_update_samples = segment.size();
+        callbacks.on_update({.samples = segment, .silence_before_ms = silence_before_ms, .stream_id = stream_id});
+    }
 }
 
 void VadSegmenter::Impl::cancel_pause() {
@@ -113,19 +123,29 @@ void VadSegmenter::Impl::cancel_pause() {
 // 최근 구간에서 말소리가 가장 약한 지점을 골라 그 앞까지만 내보내고 나머지는 다음 발화로 넘긴다.
 void VadSegmenter::Impl::cut_long_segment() {
     const size_t window_count = speech_probabilities.size();
-    const size_t lookback = std::min(window_count - 1, ms_to_samples(config.forced_cut_lookback_ms) / WINDOW_SAMPLES);
-    const auto weakest = std::min_element(speech_probabilities.end() - static_cast<std::ptrdiff_t>(lookback),
-                                          speech_probabilities.end());
-    const auto cut_window = static_cast<size_t>(weakest - speech_probabilities.begin()) + 1;
+    size_t lookback = std::min(window_count, std::max(size_t{1},
+        ms_to_samples(config.forced_cut_lookback_ms) / WINDOW_SAMPLES));
+    // A streaming snapshot may already have committed words. Never move its audio
+    // into the next utterance by choosing a cut earlier than that snapshot.
+    if (last_update_samples > lead_samples) {
+        const size_t published_windows = (last_update_samples - lead_samples) / WINDOW_SAMPLES;
+        lookback = std::min(lookback, window_count - std::min(window_count, published_windows) + 1);
+    }
+    // 확률이 같은 경계라면 가장 최근 것을 택해, 새 버퍼에 넘기는 오디오와 추가 대기를 줄인다.
+    const auto weakest = std::min_element(speech_probabilities.rbegin(),
+        speech_probabilities.rbegin() + static_cast<std::ptrdiff_t>(lookback));
+    const auto cut_window = window_count - static_cast<size_t>(weakest - speech_probabilities.rbegin());
     const size_t cut_samples = lead_samples + cut_window * WINDOW_SAMPLES;
 
     cancel_pause();
     callbacks.on_segment({.samples = std::span<const float>(segment.data(), cut_samples),
                           .waited_ms = samples_to_ms(segment.size() - cut_samples),
-                          .silence_before_ms = silence_before_ms});
+                          .silence_before_ms = silence_before_ms, .stream_id = stream_id});
     // 남은 부분은 방금 내보낸 구간에서 쉬지 않고 이어지는 말이다.
     has_previous = true;
     silence_before_ms = 0;
+    ++stream_id;
+    last_update_samples = 0;
 
     segment.erase(segment.begin(), segment.begin() + static_cast<std::ptrdiff_t>(cut_samples));
     speech_probabilities.erase(speech_probabilities.begin(),
@@ -142,10 +162,12 @@ void VadSegmenter::Impl::end_segment() {
     const size_t length = paused_samples != 0 ? paused_samples : segment.size() - trimmed;
 
     const size_t speech_samples = segment.size() - lead_samples - silence_samples;
-    if (speech_samples >= ms_to_samples(config.min_speech_ms)) {
+    // 강제 분할 뒤 남은 꼬리는 이미 유효한 발화의 일부다. 짧다는 이유로 끝 음절을 버리지 않는다.
+    const bool forced_continuation = has_previous && silence_before_ms == 0 && speech_samples > 0;
+    if (speech_samples >= ms_to_samples(config.min_speech_ms) || forced_continuation) {
         callbacks.on_segment({.samples = std::span<const float>(segment.data(), length),
                               .waited_ms = samples_to_ms(silence_samples),
-                              .silence_before_ms = silence_before_ms});
+                              .silence_before_ms = silence_before_ms, .stream_id = stream_id});
         has_previous = true;
         gap_samples = silence_samples;
     } else {
@@ -216,6 +238,18 @@ void VadSegmenter::flush() {
     }
     // 입력이 끊긴 동안 흐른 시간은 알 수 없으므로, 다음 발화는 새로 시작하는 말로 본다.
     impl_->has_previous = false;
+}
+
+void VadSegmenter::reset() {
+    impl_->cancel_pause();
+    impl_->pending.clear();
+    impl_->pre_roll.clear();
+    impl_->segment.clear();
+    impl_->speech_probabilities.clear();
+    impl_->lead_samples = impl_->silence_samples = impl_->paused_samples = impl_->gap_samples = 0;
+    impl_->has_previous = impl_->in_speech = false;
+    impl_->silence_before_ms = SpeechSegment::NO_PREVIOUS_SEGMENT;
+    whisper_vad_reset_state(impl_->context);
 }
 
 }  // namespace overlay_trans

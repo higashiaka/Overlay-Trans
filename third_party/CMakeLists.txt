@@ -62,6 +62,13 @@ endif()
 add_subdirectory(llama.cpp ${CMAKE_BINARY_DIR}/l EXCLUDE_FROM_ALL)
 add_subdirectory(whisper.cpp ${CMAKE_BINARY_DIR}/w EXCLUDE_FROM_ALL)
 
+# Keep the local attention adapter reviewable/versioned outside the upstream submodule.
+get_target_property(overlay_whisper_sources whisper SOURCES)
+list(REMOVE_ITEM overlay_whisper_sources whisper.cpp)
+set_property(TARGET whisper PROPERTY SOURCES ${overlay_whisper_sources}
+    ${PROJECT_SOURCE_DIR}/core/inference/whisper_alignatt.cpp
+    ${PROJECT_SOURCE_DIR}/core/inference/alignatt_policy.cpp)
+
 # 로컬 통신 서버에 쓰는 cpp-httplib과 JSON 라이브러리. llama.cpp에 들어 있는 사본을 그대로 사용한다.
 add_library(overlay_httplib STATIC llama.cpp/vendor/cpp-httplib/httplib.cpp)
 target_include_directories(overlay_httplib SYSTEM PUBLIC llama.cpp/vendor/cpp-httplib llama.cpp/vendor)

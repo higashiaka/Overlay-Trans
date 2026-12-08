@@ -52,7 +52,8 @@ test("CLI settings hide DeepL fields, retain provider models, and show login err
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, "../popup/popup.js"), "utf8"), context);
   await flush();
   const translator = element("translator");
-  translator.value = "codex";
+  translator.value = "remote";
+  element("llm-service").value = "codex";
   translator.events.change();
   await flush();
   assert.equal(element("deepl-fields").hidden, true);
@@ -64,8 +65,8 @@ test("CLI settings hide DeepL fields, retain provider models, and show login err
   await element("cli-refresh").events.click();
   assert.match(element("cli-status").textContent, /확인\)/);
   element("cli-model").value = "gpt-new";
-  translator.value = "claude";
-  translator.events.change();
+  element("llm-service").value = "claude";
+  element("llm-service").events.change();
   await flush();
   assert.equal(element("cli-model").value, "claude-saved");
   await element("save-settings").events.click();
@@ -95,7 +96,8 @@ test("CLI settings hide DeepL fields, retain provider models, and show login err
   assert.match(element("settings-result").textContent, /API 키/);
   cliOffline = false;
   saveError = null;
-  translator.value = "codex-hybrid";
+  translator.value = "remote-hybrid";
+  element("llm-service").value = "codex";
   translator.events.change();
   await flush();
   assert.equal(element("deepl-fields").hidden, false);
@@ -104,7 +106,36 @@ test("CLI settings hide DeepL fields, retain provider models, and show login err
   assert.equal(cliRequests.at(-1).url, "http://127.0.0.1:47815/v1/cli/codex");
   element("deepl-key").value = "test-key";
   await element("save-settings").events.click();
-  assert.equal(messages.findLast((message) => message.type === "saveSettings").settings.translator, "codex-hybrid");
+  assert.equal(messages.findLast((message) => message.type === "saveSettings").settings.translator, "remote-hybrid");
+  assert.equal(element("llm-service-fields").hidden, false);
+  element("llm-service").value = "omniroute";
+  element("llm-service").events.change();
+  assert.equal(element("cli-fields").hidden, true);
+  assert.equal(element("omniroute-fields").hidden, false);
+  assert.equal(element("deepl-fields").hidden, false);
+  const before = messages.filter((m) => m.type === "saveSettings").length;
+  await element("save-settings").events.click();
+  assert.equal(messages.filter((m) => m.type === "saveSettings").length, before);
+  element("omniroute-url").value = "http://localhost:20128/v1";
+  element("omniroute-model").value = "test-combo";
+  element("omniroute-key").value = "omni-test-key";
+  await element("save-settings").events.click();
+  let omni = messages.findLast((m) => m.type === "saveSettings").settings;
+  assert.equal(omni.llm_service, "omniroute");
+  assert.equal(omni.omniroute_model, "test-combo");
+  assert.equal(omni.omniroute_key, "omni-test-key");
+  translator.value = "remote";
+  translator.events.change();
+  assert.equal(element("deepl-fields").hidden, true);
+  await element("save-settings").events.click();
+  omni = messages.findLast((m) => m.type === "saveSettings").settings;
+  assert.equal(omni.translator, "remote");
+  assert.equal("omniroute_key" in omni, false);
+  translator.value = "local";
+  translator.events.change();
+  assert.equal(element("llm-service-fields").hidden, true);
+  assert.equal(element("omniroute-fields").hidden, true);
+
 });
 
 test("background validates providers and pairs account requests to the app", async () => {
@@ -115,8 +146,11 @@ test("background validates providers and pairs account requests to the app", asy
     AbortSignal, setTimeout,
     chrome: {
       runtime: { onConnect: { addListener() {} }, onMessage: { addListener(value) { listener = value; } } },
-      tabs: { onUpdated: { addListener() {} } },
-      storage: { local: { get: async () => ({ pairingCode: "47815-ABCDEFGHIJKLMNOP" }) } },
+      tabs: { onUpdated: { addListener() {} }, onRemoved: { addListener() {} } },
+      storage: {
+        local: { get: async () => ({ pairingCode: "47815-ABCDEFGHIJKLMNOP" }) },
+        session: { get: async () => ({}) },
+      },
     },
     async fetch(url, options) {
       requests.push({ url, options });

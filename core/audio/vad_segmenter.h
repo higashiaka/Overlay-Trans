@@ -27,6 +27,7 @@ struct VadConfig {
 
     // 무음이 이만큼 이어지면 발화가 끝났다고 확정하기 전에 on_pause로 미리 알린다. 0이면 알리지 않는다.
     uint32_t early_silence_ms = 160;
+    uint32_t stream_interval_ms = 0;  // cumulative snapshots during speech; 0 disables AlignAtt input
 };
 
 // 잘라낸 발화 구간 하나.
@@ -37,6 +38,7 @@ struct SpeechSegment {
     // 직전 구간의 말소리가 끝난 뒤 이 구간의 말소리가 시작하기까지 이어진 무음의 길이.
     // 짧을수록 직전 구간에서 이어진 말일 가능성이 높다. 직전 구간이 없으면 NO_PREVIOUS_SEGMENT다.
     uint32_t silence_before_ms = NO_PREVIOUS_SEGMENT;
+    uint64_t stream_id = 0;
 
     static constexpr uint32_t NO_PREVIOUS_SEGMENT = UINT32_MAX;
 };
@@ -50,6 +52,7 @@ struct VadCallbacks {
     // 그대로 끝나면 똑같은 구간으로 on_segment가, 말이 다시 이어지면 on_resume이 호출된다. (비워 두어도 된다.)
     std::function<void(std::span<const float> samples)> on_pause;
     std::function<void()> on_resume;
+    std::function<void(const SpeechSegment& segment)> on_update;
 };
 
 // 16kHz 모노 오디오 스트림에서 Silero VAD로 발화 구간을 잘라낸다.
@@ -68,6 +71,8 @@ public:
 
     // 진행 중인 발화를 즉시 마무리한다. 입력이 끊겼을 때 호출한다.
     void flush();
+    // Discard partial speech when changing between system audio and a browser session.
+    void reset();
 
 private:
     struct Impl;

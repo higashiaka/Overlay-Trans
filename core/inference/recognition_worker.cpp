@@ -24,6 +24,7 @@ enum class JobState {
     Early,      // 발화가 끝났는지 아직 모르는 채로 미리 시작한 구간
     Confirmed,  // 끝난 것이 확정된 구간
     Cancelled,  // 말이 다시 이어져 버리는 구간
+    Streaming,
 };
 
 struct Job {
@@ -32,6 +33,9 @@ struct Job {
     std::stop_source stop;  // 버리는 구간의 인식을 도중에 멈춘다.
     Clock::time_point speech_ended_at;
     uint32_t silence_before_ms = 0;
+    std::string audio_session;
+    int64_t source_ended_at_ms = 0;
+    uint64_t stream_id = 0;
 };
 
 }  // namespace
@@ -45,6 +49,9 @@ struct RecognitionWorker::Impl {
     // 맨 앞이 작업 스레드가 처리 중인 구간이다. Early 상태인 구간은 많아야 하나이고 항상 맨 뒤에 있다.
     std::deque<Job> jobs;
     bool stopping = false;
+    uint64_t emitted_stream_id = 0;
+    std::string emitted_session;
+    bool stream_emitted = false;
 
     // 다른 멤버가 모두 준비된 뒤에 시작하고 가장 먼저 끝나도록 마지막에 둔다.
     std::jthread thread;
@@ -70,7 +77,10 @@ void RecognitionWorker::Impl::run(std::stop_token stop) {
             const bool started_early = job.state == JobState::Early;
             lock.unlock();
             const auto started_at = Clock::now();
-            std::string text = recognizer.transcribe(job.samples, job.stop.get_token());
+            std::string text = recognizer.alignatt_enabled()
+                ? recognizer.transcribe_incremental(job.samples, job.stream_id,
+                    job.state != JobState::Streaming, job.stop.get_token())
+                : recognizer.transcribe(job.samples, job.stop.get_token());
             const auto recognition_time = Clock::now() - started_at;
             lock.lock();
 
@@ -80,10 +90,19 @@ void RecognitionWorker::Impl::run(std::stop_token stop) {
                 return;
             }
 
-            if (job.state == JobState::Confirmed) {
+            if (job.state == JobState::Confirmed || job.state == JobState::Streaming) {
+                if (emitted_stream_id != job.stream_id || emitted_session != job.audio_session) {
+                    emitted_stream_id = job.stream_id;
+                    emitted_session = job.audio_session;
+                    stream_emitted = false;
+                }
+                const auto gap = recognizer.alignatt_enabled() && stream_emitted ? 0 : job.silence_before_ms;
+                if (!text.empty()) stream_emitted = true;
                 lock.unlock();
-                on_result({job.samples, std::move(text), job.speech_ended_at, recognition_time, started_early,
-                           job.silence_before_ms});
+                if (!recognizer.alignatt_enabled() || !text.empty()) {
+                    on_result({job.samples, std::move(text), job.speech_ended_at, recognition_time, started_early,
+                               gap, 1, job.audio_session, job.source_ended_at_ms, job.stream_id});
+                }
                 lock.lock();
             }
         }
@@ -121,6 +140,7 @@ void RecognitionWorker::stop() {
 }
 
 void RecognitionWorker::begin_early(std::span<const float> samples) {
+    if (impl_->recognizer.alignatt_enabled()) return;
     std::lock_guard lock(impl_->mutex);
     if (impl_->stopping || impl_->jobs.size() >= MAX_QUEUED_JOBS) {
         return;
@@ -134,9 +154,13 @@ void RecognitionWorker::cancel_early() {
     impl_->cancel_early();
 }
 
-void RecognitionWorker::submit(const SpeechSegment& segment) {
+void RecognitionWorker::submit(const SpeechSegment& segment, const std::string& audio_session, int64_t source_ended_at_ms) {
     const std::span<const float> samples = segment.samples;
-    const auto speech_ended_at = Clock::now() - std::chrono::milliseconds(segment.waited_ms);
+    const auto source_end = source_ended_at_ms ? source_ended_at_ms - segment.waited_ms : 0;
+    const auto now_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::system_clock::now().time_since_epoch()).count();
+    const auto speech_ended_at = Clock::now() - std::chrono::milliseconds(
+        source_end ? now_ms - source_end : segment.waited_ms);
 
     std::unique_lock lock(impl_->mutex);
     if (impl_->stopping) {
@@ -147,6 +171,9 @@ void RecognitionWorker::submit(const SpeechSegment& segment) {
         if (early.samples.size() == samples.size()) {
             early.speech_ended_at = speech_ended_at;
             early.silence_before_ms = segment.silence_before_ms;
+            early.audio_session = audio_session;
+            early.source_ended_at_ms = source_end;
+            early.stream_id = segment.stream_id;
             early.state = JobState::Confirmed;
             impl_->changed.notify_all();
             return;
@@ -162,7 +189,33 @@ void RecognitionWorker::submit(const SpeechSegment& segment) {
     impl_->jobs.push_back({.samples = {samples.begin(), samples.end()},
                            .state = JobState::Confirmed,
                            .speech_ended_at = speech_ended_at,
-                           .silence_before_ms = segment.silence_before_ms});
+                           .silence_before_ms = segment.silence_before_ms,
+                           .audio_session = audio_session,
+                           .source_ended_at_ms = source_end,
+                           .stream_id = segment.stream_id});
+    impl_->changed.notify_all();
+}
+
+void RecognitionWorker::submit_update(const SpeechSegment& segment, const std::string& audio_session,
+                                      int64_t source_ended_at_ms) {
+    if (!impl_->recognizer.alignatt_enabled()) return;
+    std::lock_guard lock(impl_->mutex);
+    if (impl_->stopping) return;
+    // The front job may be referenced by the unlocked decoder thread. Only replace waiting jobs.
+    if (impl_->jobs.size() > 1 && impl_->jobs.back().state == JobState::Streaming &&
+        impl_->jobs.back().stream_id == segment.stream_id && impl_->jobs.back().audio_session == audio_session) {
+        impl_->jobs.pop_back();
+    }
+    if (impl_->jobs.size() >= MAX_QUEUED_JOBS) return;
+    const auto now_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::system_clock::now().time_since_epoch()).count();
+    impl_->jobs.push_back({.samples = {segment.samples.begin(), segment.samples.end()},
+        .state = JobState::Streaming,
+        .speech_ended_at = Clock::now() - std::chrono::milliseconds(source_ended_at_ms ? now_ms - source_ended_at_ms : 0),
+        .silence_before_ms = segment.silence_before_ms,
+        .audio_session = audio_session,
+        .source_ended_at_ms = source_ended_at_ms,
+        .stream_id = segment.stream_id});
     impl_->changed.notify_all();
 }
 

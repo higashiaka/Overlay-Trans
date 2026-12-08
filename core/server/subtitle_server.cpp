@@ -1,4 +1,6 @@
 #include "subtitle_server.h"
+#include "inference/omniroute_url.h"
+#include "audio/browser_audio.h"
 
 #include <httplib.h>
 #include <nlohmann/json.hpp>
@@ -7,6 +9,7 @@
 #include <chrono>
 #include <condition_variable>
 #include <cstdint>
+#include <cstring>
 #include <deque>
 #include <mutex>
 #include <thread>
@@ -129,6 +132,10 @@ void SubtitleServer::Impl::handle_subtitles(const httplib::Request& request, htt
                     {"source", stored.subtitle.source},
                     {"translation", stored.subtitle.translation},
                     {"replaces", stored.subtitle.replaces},
+                    {"audio_session", stored.subtitle.audio_session},
+                    {"speech_ended_at_ms", stored.subtitle.speech_ended_at_ms},
+                    {"latency_ms", stored.subtitle.latency_ms},
+                    {"final", stored.subtitle.final},
                 });
             }
         }
@@ -201,6 +208,10 @@ void SubtitleServer::Impl::handle_settings(const httplib::Request& request, http
     settings.source_language = read_text(body, "source_language", 8);
     settings.target_language = read_text(body, "target_language", 16);
     settings.translator = read_text(body, "translator", 16);
+    if (body.contains("llm_service")) settings.llm_service = read_text(body, "llm_service", 32);
+    if (body.contains("omniroute_url")) settings.omniroute_url = read_text(body, "omniroute_url", 512);
+    if (body.contains("omniroute_model")) settings.omniroute_model = read_text(body, "omniroute_model", 128);
+    if (body.contains("omniroute_key")) settings.omniroute_key = read_text(body, "omniroute_key", 256);
     if (body.contains("codex_model")) settings.codex_model = read_text(body, "codex_model", 128);
     if (body.contains("claude_model")) settings.claude_model = read_text(body, "claude_model", 128);
     if (body.contains("deepl_key")) {
@@ -213,16 +224,28 @@ void SubtitleServer::Impl::handle_settings(const httplib::Request& request, http
     const bool valid_translator = settings.translator == "local" || settings.translator == "deepl" ||
                                   settings.translator == "hybrid" || settings.translator == "compare" ||
                                   settings.translator == "codex" || settings.translator == "claude" ||
-                                  settings.translator == "codex-hybrid";
+                                  settings.translator == "codex-hybrid" || settings.translator == "remote" ||
+                                  settings.translator == "remote-hybrid";
     const bool uses_deepl = settings.translator == "deepl" || settings.translator == "hybrid" ||
-                            settings.translator == "compare" || settings.translator == "codex-hybrid";
+                            settings.translator == "compare" || settings.translator == "codex-hybrid" || settings.translator == "remote-hybrid";
     if (!valid_source || !valid_target || !valid_translator ||
         (uses_deepl && settings.deepl_key.empty() && !settings.has_deepl_key)) {
         response.status = 400;
         return;
     }
-    if (settings.translator == "codex" || settings.translator == "claude" || settings.translator == "codex-hybrid") {
-        const std::string provider = settings.translator == "claude" ? "claude" : "codex";
+    const bool remote = settings.translator == "remote" || settings.translator == "remote-hybrid";
+    HttpsRequest endpoint;
+    if (remote && (settings.llm_service != "codex" && settings.llm_service != "claude" && settings.llm_service != "omniroute")) {
+        response.status = 400;
+        return;
+    }
+    if (remote && settings.llm_service == "omniroute" &&
+        (settings.omniroute_model.empty() || !parse_omniroute_url(settings.omniroute_url, endpoint))) {
+        response.status = 400;
+        return;
+    }
+    if ((remote && settings.llm_service != "omniroute") || settings.translator == "codex" || settings.translator == "claude" || settings.translator == "codex-hybrid") {
+        const std::string provider = remote ? settings.llm_service : settings.translator == "claude" ? "claude" : "codex";
         if (!config.get_cli_status || !config.get_cli_status(provider).logged_in) {
             response.status = 409;
             response.set_content(R"({"error":"cli_not_ready"})", JSON_TYPE);
@@ -250,7 +273,7 @@ bool SubtitleServer::start(const ServerConfig& config) {
                                                    : httplib::Server::HandlerResponse::Handled;
     });
     impl_->server.Get("/v1/ping", [](const httplib::Request&, httplib::Response& response) {
-        response.set_content(R"({"app":"overlay-trans","version":1})", JSON_TYPE);
+        response.set_content(R"({"app":"overlay-trans","version":1,"browser_audio":true})", JSON_TYPE);
     });
     impl_->server.Get("/v1/settings", [this](const httplib::Request&, httplib::Response& response) {
         if (!impl_->config.get_settings) { response.status = 404; return; }
@@ -260,7 +283,11 @@ bool SubtitleServer::start(const ServerConfig& config) {
                                             {"translator", settings.translator},
                                             {"has_deepl_key", settings.has_deepl_key},
                                             {"codex_model", settings.codex_model},
-                                            {"claude_model", settings.claude_model}}.dump(), JSON_TYPE);
+                                            {"claude_model", settings.claude_model},
+                                            {"llm_service", settings.llm_service},
+                                            {"omniroute_url", settings.omniroute_url},
+                                            {"omniroute_model", settings.omniroute_model},
+                                            {"has_omniroute_key", !settings.omniroute_key.empty()}}.dump(), JSON_TYPE);
     });
     impl_->server.Post("/v1/settings", [this](const httplib::Request& request, httplib::Response& response) {
         impl_->handle_settings(request, response);
@@ -289,6 +316,37 @@ bool SubtitleServer::start(const ServerConfig& config) {
     });
     impl_->server.Post("/v1/chat", [this](const httplib::Request& request, httplib::Response& response) {
         impl_->handle_chat(request, response);
+    });
+    impl_->server.Post("/v1/audio/start", [this](const httplib::Request& request, httplib::Response& response) {
+        const auto body = nlohmann::json::parse(request.body, nullptr, false);
+        if (!body.is_object() || request.body.size() > 256) { response.status = 400; return; }
+        const auto session = read_text(body, "session", 65);
+        if (!impl_->config.browser_audio || !impl_->config.browser_audio->start(session)) {
+            response.status = 409;
+            return;
+        }
+        response.set_content(R"({"ok":true})", JSON_TYPE);
+    });
+    impl_->server.Post("/v1/audio/stop", [this](const httplib::Request& request, httplib::Response& response) {
+        const auto body = nlohmann::json::parse(request.body, nullptr, false);
+        if (!body.is_object() || request.body.size() > 256) { response.status = 400; return; }
+        if (impl_->config.browser_audio) impl_->config.browser_audio->stop(read_text(body, "session", 65));
+        response.set_content(R"({"ok":true})", JSON_TYPE);
+    });
+    impl_->server.Post("/v1/audio", [this](const httplib::Request& request, httplib::Response& response) {
+        if (!impl_->config.browser_audio || request.body.empty() || request.body.size() > 16384 ||
+            request.body.size() % sizeof(float) != 0) { response.status = 400; return; }
+        try {
+            std::vector<float> samples(request.body.size() / sizeof(float));
+            std::memcpy(samples.data(), request.body.data(), request.body.size());
+            if (!impl_->config.browser_audio->push(request.get_param_value("session"),
+                    std::stoll(request.get_param_value("sequence")),
+                    std::stoll(request.get_param_value("ended_at_ms")), samples)) {
+                response.status = 409;
+                return;
+            }
+            response.set_content(R"({"ok":true})", JSON_TYPE);
+        } catch (const std::exception&) { response.status = 400; }
     });
 
 #ifdef _WIN32

@@ -1,9 +1,11 @@
 #include "audio/ring_buffer.h"
+#include "audio/browser_audio.h"
 #include "audio/vad_segmenter.h"
 #include "audio/wav_writer.h"
 #include "capture/audio_file_reader.h"
 #include "capture/loopback_capture.h"
 #include "inference/deepl_translator.h"
+#include "inference/omniroute_translator.h"
 #include "inference/drafted_translator.h"
 #include "inference/hardware_profile.h"
 #include "inference/recognition_worker.h"
@@ -67,12 +69,16 @@ struct Options {
     std::filesystem::path glossary;    // 번역 용어집 파일. 비어 있으면 사용하지 않는다.
     std::string language = "auto";
     std::string stt_hint;  // STT에 미리 알려 줄 이름과 용어
-    // local, deepl, hybrid, compare, codex(GPT CLI), claude(Claude Code)
+    // local, deepl, remote, remote-hybrid; legacy modes remain supported.
     std::string translator = "local";
     std::string target_language = "Korean";
     std::string deepl_key;
     std::string codex_model;
     std::string claude_model;
+    std::string llm_service = "codex";
+    std::string omniroute_url = "http://localhost:20128/v1";
+    std::string omniroute_model;
+    std::string omniroute_key;
     bool chat_context = false;  // 확장 프로그램이 보낸 채팅을 번역 맥락으로 쓸지
     bool early_stt = true;  // 발화가 끝났다고 확정되기 전에 인식을 미리 시작할지
     bool merge_sentences = true;  // 끊어서 내보낸 말이 이어지면 합쳐서 다시 번역할지
@@ -89,6 +95,11 @@ struct Options {
     // STT가 한 번에 계산하는 길이(한 칸에 20ms). 발화는 길어야 6초 남짓이므로 모델 기본값(1500칸=30초)의
     // 절반으로 줄여 인식 시간을 1/3로 줄인다. 0이면 모델 기본값을 쓴다.
     int stt_audio_context = 768;
+    // 쉼 없는 발화를 STT로 넘기는 최대 대기 길이. 짧게 하면 지연과 문맥 길이를 맞바꾼다.
+    uint32_t stt_max_buffer_ms = 6000;
+    bool valid_stt_buffer = true;
+    bool alignatt = false;
+    bool alignatt_word_boundaries = false;
 };
 
 // 콘솔 출력 코드 페이지(UTF-8)에 맞춰 경로를 문자열로 바꾼다.
@@ -114,6 +125,9 @@ std::filesystem::path default_models_folder() {
 
 Options parse_options(int argc, wchar_t** argv) {
     Options options;
+    if (argc > 1 && std::wstring_view(argv[argc - 1]) == L"--stt-max-buffer-ms") {
+        options.valid_stt_buffer = false;
+    }
     for (int i = 1; i + 1 < argc; i += 2) {
         const std::wstring_view name = argv[i];
         const std::wstring_view value = argv[i + 1];
@@ -149,6 +163,12 @@ Options parse_options(int argc, wchar_t** argv) {
             options.early_stt = value != L"off";
         } else if (name == L"--translator") {
             options.translator = to_utf8(value);
+        } else if (name == L"--llm-service") {
+            options.llm_service = to_utf8(value);
+        } else if (name == L"--omniroute-url") {
+            options.omniroute_url = to_utf8(value);
+        } else if (name == L"--omniroute-model") {
+            options.omniroute_model = to_utf8(value);
         } else if (name == L"--codex-model") {
             options.codex_model = to_utf8(value);
         } else if (name == L"--claude-model") {
@@ -163,6 +183,16 @@ Options parse_options(int argc, wchar_t** argv) {
             options.gpu_device = static_cast<int>(std::wcstol(argv[i + 1], nullptr, 10));
         } else if (name == L"--stt-audio-ctx") {
             options.stt_audio_context = static_cast<int>(std::wcstol(argv[i + 1], nullptr, 10));
+        } else if (name == L"--stt-max-buffer-ms") {
+            wchar_t* end = nullptr;
+            const long milliseconds = std::wcstol(argv[i + 1], &end, 10);
+            options.valid_stt_buffer = end != argv[i + 1] && *end == L'\0' &&
+                                       milliseconds >= 1000 && milliseconds <= 30000;
+            if (options.valid_stt_buffer) options.stt_max_buffer_ms = static_cast<uint32_t>(milliseconds);
+        } else if (name == L"--stt-alignatt") {
+            options.alignatt = value == L"on";
+        } else if (name == L"--stt-alignatt-word-boundaries") {
+            options.alignatt_word_boundaries = value == L"on";
         } else if (name == L"--llm-gpu-layers") {
             options.llm_gpu_layers = static_cast<int>(std::wcstol(argv[i + 1], nullptr, 10));
         }
@@ -222,7 +252,7 @@ std::unique_ptr<Translator> create_translator(const Options& options, Translator
             options.translator == "codex" ? options.codex_model : options.claude_model, std::move(config));
     }
     const bool uses_deepl = options.translator == "deepl" || options.translator == "hybrid" ||
-                            options.translator == "compare" || options.translator == "codex-hybrid";
+                            options.translator == "compare" || options.translator == "codex-hybrid" || options.translator == "remote-hybrid";
     DeepLTranslatorConfig deepl_config;
     if (uses_deepl) {
         deepl_config.api_key = options.deepl_key.empty() ? read_environment_variable("DEEPL_API_KEY") : options.deepl_key;
@@ -238,6 +268,25 @@ std::unique_ptr<Translator> create_translator(const Options& options, Translator
     }
     if (options.translator == "deepl") {
         return std::make_unique<DeepLTranslator>(std::make_unique<WinHttpClient>(), config, deepl_config);
+    }
+    if (options.translator == "remote" || options.translator == "remote-hybrid") {
+        config.reference_drafts = options.translator == "remote-hybrid";
+        std::unique_ptr<Translator> remote;
+        if (options.llm_service == "omniroute") {
+            HttpsRequest endpoint;
+            if (options.omniroute_model.empty() || !parse_omniroute_url(options.omniroute_url, endpoint)) return {};
+            remote = std::make_unique<OmniRouteTranslator>(std::make_unique<WinHttpClient>(), config,
+                options.omniroute_url, options.omniroute_key, options.omniroute_model);
+        } else if (options.llm_service == "codex" || options.llm_service == "claude") {
+            remote = std::make_unique<CliTranslator>(options.llm_service,
+                options.llm_service == "codex" ? options.codex_model : options.claude_model, config);
+        } else {
+            return {};
+        }
+        if (options.translator == "remote") return remote;
+        return std::make_unique<DraftedTranslator>(
+            std::make_unique<DeepLTranslator>(std::make_unique<WinHttpClient>(), config, deepl_config),
+            std::move(remote), config.target_language, true);
     }
     if (options.translator == "codex-hybrid") {
         config.reference_drafts = true;
@@ -316,6 +365,7 @@ constexpr auto MAX_CHAT_AGE = std::chrono::seconds(30);
 // 긴 말은 자막이 늦지 않게 여러 구간으로 끊어서 내보낸다. 뒤 구간이 앞 구간에서 이어진 말이면,
 // 앞 구간과 합친 문장을 다시 번역해 화면의 자막을 바꾼다. 이렇게 합치고 있는 문장을 담는다.
 struct OpenSentence {
+    std::string audio_session;
     std::string source;             // 지금까지 합친 원문
     std::vector<std::string> chat;  // 번역 맥락으로 쓴 채팅
     size_t fragment_count = 0;      // 합친 구간 수. 0이면 합치고 있는 문장이 없다.
@@ -408,7 +458,8 @@ BOOL WINAPI on_console_event(DWORD event) {
 
 // 시스템 오디오를 캡처해 종료 신호(quit_event)가 올 때까지 처리한다.
 int run_live(const Options& options, const CaptureConfig& config, const VadConfig& vad_config, VadSegmenter& vad,
-             RecognitionWorker& worker, const std::string& pairing_code) {
+             RecognitionWorker& worker, const std::string& pairing_code, BrowserAudioInput& browser_audio,
+             std::string& processing_session, int64_t& processing_ended_at_ms) {
     const size_t samples_per_second = static_cast<size_t>(config.sample_rate) * config.channels;
 
     WavWriter wav_dump;
@@ -423,19 +474,47 @@ int run_live(const Options& options, const CaptureConfig& config, const VadConfi
 
     LoopbackCapture capture;
     const bool started = capture.start(config, [&](const float* frames, uint32_t frame_count) {
-        ring.write(frames, static_cast<size_t>(frame_count) * config.channels);
+        if (!browser_audio.active()) ring.write(frames, static_cast<size_t>(frame_count) * config.channels);
     });
     if (!started) {
         std::fprintf(stderr, "Failed to start loopback capture: %s\n", capture.last_error().c_str());
         return 1;
     }
 
+    browser_audio.set_ready(true);
     std::jthread consumer([&](std::stop_token stop) {
         constexpr auto IDLE_SLEEP = std::chrono::milliseconds(10);
         std::vector<float> chunk(samples_per_second / 10);
         auto idle_time = std::chrono::milliseconds(0);
 
         while (true) {
+            const auto session = browser_audio.session();
+            if (session != processing_session) {
+                vad.reset();
+                processing_session = session;
+                processing_ended_at_ms = 0;
+                // Drain system samples captured before the switch. Only this thread reads the ring.
+                while (ring.read(chunk.data(), chunk.size()) != 0) {}
+            }
+            if (!session.empty()) {
+                if (stop.stop_requested()) break;
+                BrowserAudioInput::Chunk input;
+                if (browser_audio.pop(input)) {
+                    if (input.session != processing_session) continue;
+                    if (wav_dump.is_open()) wav_dump.write(input.samples.data(), input.samples.size());
+                    // Feed at most one VAD window so the source clock is accurate within 32 ms.
+                    for (size_t offset = 0; offset < input.samples.size();) {
+                        const size_t count = std::min(size_t{512}, input.samples.size() - offset);
+                        processing_ended_at_ms = input.ended_at_ms -
+                            static_cast<int64_t>((input.samples.size() - offset - count) * 1000 / 16000);
+                        vad.process(input.samples.data() + offset, count);
+                        offset += count;
+                    }
+                } else {
+                    std::this_thread::sleep_for(IDLE_SLEEP);
+                }
+                continue;
+            }
             const size_t read_count = ring.read(chunk.data(), chunk.size());
             if (read_count == 0) {
                 // 종료 요청을 받아도 버퍼에 남은 샘플은 모두 처리한 뒤 끝낸다.
@@ -489,6 +568,7 @@ int run_live(const Options& options, const CaptureConfig& config, const VadConfi
     WaitForSingleObject(quit_event(), INFINITE);
 
     capture.stop();
+    browser_audio.set_ready(false);
     worker.stop();
     consumer.request_stop();
     consumer.join();
@@ -513,6 +593,14 @@ int wmain(int argc, wchar_t** argv) {
     std::printf("OverLay-Trans %s\n", OVERLAY_TRANS_VERSION);
 
     Options options = parse_options(argc, argv);
+    if (!options.valid_stt_buffer) {
+        std::fprintf(stderr, "--stt-max-buffer-ms must be an integer between 1000 and 30000.\n");
+        return 1;
+    }
+    if (options.alignatt && options.stt_max_buffer_ms > 15000) {
+        std::fprintf(stderr, "AlignAtt requires --stt-max-buffer-ms <= 15000 to keep one decoder window.\n");
+        return 1;
+    }
     const TranslationSettings saved_settings = load_translation_settings();
     if (std::filesystem::exists(translation_settings_path())) {
         options.language = saved_settings.source_language;
@@ -521,11 +609,25 @@ int wmain(int argc, wchar_t** argv) {
         options.deepl_key = saved_settings.deepl_key;
         options.codex_model = saved_settings.codex_model;
         options.claude_model = saved_settings.claude_model;
+        options.llm_service = saved_settings.llm_service;
+        options.omniroute_url = saved_settings.omniroute_url;
+        options.omniroute_model = saved_settings.omniroute_model;
+        options.omniroute_key = saved_settings.omniroute_key;
     }
+    if (options.omniroute_key.empty()) options.omniroute_key = read_environment_variable("OMNIROUTE_API_KEY");
     const CaptureConfig config;
     VadConfig vad_config;
-    if (!options.early_stt) {
+    vad_config.max_speech_ms = options.stt_max_buffer_ms;
+    // 짧은 버퍼에서도 앞부분 대부분을 잘라내지 않도록 뒤쪽 절반 안에서 경계를 찾는다.
+    if (vad_config.forced_cut_lookback_ms > vad_config.max_speech_ms / 2) {
+        vad_config.forced_cut_lookback_ms = vad_config.max_speech_ms / 2;
+    }
+    if (!options.early_stt || options.alignatt) {
         vad_config.early_silence_ms = 0;
+    }
+    if (options.alignatt) {
+        vad_config.stream_interval_ms = 1000;
+        std::printf("AlignAtt enabled: 1000 ms snapshots, 20-frame trailing guard.\n");
     }
 
     SpeechRecognizer recognizer;
@@ -537,6 +639,8 @@ int wmain(int argc, wchar_t** argv) {
         .audio_context = options.stt_audio_context,
         // 파일은 실제 속도와 상관없이 처리하므로 제한하지 않는다.
         .time_limit_ms = options.input_file.empty() ? LIVE_STT_TIME_LIMIT_MS : 0,
+        .alignatt = options.alignatt,
+        .alignatt_word_boundaries = options.alignatt_word_boundaries,
     };
     if (!recognizer.init(options.stt_model, stt_config)) {
         std::fprintf(stderr, "Failed to load STT model: %s\n", to_utf8(options.stt_model).c_str());
@@ -553,8 +657,6 @@ int wmain(int argc, wchar_t** argv) {
         std::fprintf(stderr, "Failed to read glossary file: %s\n", to_utf8(options.glossary).c_str());
         return 1;
     }
-    translator = create_translator(options, translator_config);
-    if (!translator) return 1;
 
     // 브라우저 확장 프로그램이 자막을 받아 갈 로컬 서버. 페어링 코드를 확장 프로그램에 입력해 연결한다.
     const std::string token = load_or_create_pairing_token(pairing_token_path());
@@ -574,11 +676,19 @@ int wmain(int argc, wchar_t** argv) {
     pending_settings.translator = options.translator;
     pending_settings.codex_model = options.codex_model;
     pending_settings.claude_model = options.claude_model;
+    pending_settings.llm_service = options.llm_service;
+    pending_settings.omniroute_url = options.omniroute_url;
+    pending_settings.omniroute_model = options.omniroute_model;
+    pending_settings.omniroute_key = options.omniroute_key;
     if (pending_settings.deepl_key.empty()) pending_settings.deepl_key = read_environment_variable("DEEPL_API_KEY");
     pending_settings.has_deepl_key = !pending_settings.deepl_key.empty();
     std::atomic<uint64_t> settings_generation{0};
 
     CliAccounts cli_accounts;
+    BrowserAudioInput browser_audio;
+    // Only the VAD consumer accesses these; metadata is copied into each recognition job.
+    std::string processing_session;
+    int64_t processing_ended_at_ms = 0;
     SubtitleServer server;
     const ServerConfig server_config{
         .port = options.port,
@@ -626,7 +736,7 @@ int wmain(int argc, wchar_t** argv) {
             }
             const bool compare_toggle = (settings.translator == "compare" && previous.translator == "hybrid") ||
                                         (settings.translator == "hybrid" && previous.translator == "compare");
-            if (compare_toggle && settings.source_language == previous.source_language &&
+            if (translator && compare_toggle && settings.source_language == previous.source_language &&
                 settings.target_language == previous.target_language && settings.deepl_key == previous.deepl_key) {
                 if (!save_translation_settings(settings)) return false;
                 static_cast<DraftedTranslator*>(translator.get())->set_compare_mode(settings.translator == "compare");
@@ -639,15 +749,19 @@ int wmain(int argc, wchar_t** argv) {
             }
             std::lock_guard lock(settings_mutex);
             const bool uses_deepl = settings.translator == "deepl" || settings.translator == "hybrid" ||
-                                    settings.translator == "compare" || settings.translator == "codex-hybrid";
-            const bool rebuild = settings.translator != previous.translator ||
+                                    settings.translator == "compare" || settings.translator == "codex-hybrid" || settings.translator == "remote-hybrid";
+            const bool remote_changed = (settings.translator == "remote" || settings.translator == "remote-hybrid") &&
+                (settings.llm_service != previous.llm_service || settings.codex_model != previous.codex_model ||
+                 settings.claude_model != previous.claude_model || settings.omniroute_url != previous.omniroute_url ||
+                 settings.omniroute_model != previous.omniroute_model || settings.omniroute_key != previous.omniroute_key);
+            const bool rebuild = remote_changed || !translator || settings.translator != previous.translator ||
                                  settings.target_language != previous.target_language ||
                                  ((settings.translator == "codex" || settings.translator == "codex-hybrid") &&
                                   settings.codex_model != previous.codex_model) ||
                                  (settings.translator == "claude" && settings.claude_model != previous.claude_model) ||
                                  (uses_deepl && (settings.source_language != previous.source_language ||
                                                  settings.deepl_key != previous.deepl_key));
-            const bool retarget_local = settings.translator == "local" && previous.translator == "local" &&
+            const bool retarget_local = translator && settings.translator == "local" && previous.translator == "local" &&
                                         settings.target_language != previous.target_language;
             std::unique_ptr<Translator> replacement;
             if (rebuild && !retarget_local) {
@@ -658,6 +772,10 @@ int wmain(int argc, wchar_t** argv) {
                 requested.deepl_key = settings.deepl_key;
                 requested.codex_model = settings.codex_model;
                 requested.claude_model = settings.claude_model;
+                requested.llm_service = settings.llm_service;
+                requested.omniroute_url = settings.omniroute_url;
+                requested.omniroute_model = settings.omniroute_model;
+                requested.omniroute_key = settings.omniroute_key;
                 TranslatorConfig requested_config = translator_config;
                 requested_config.target_language = settings.target_language;
                 replacement = create_translator(requested, requested_config);
@@ -680,12 +798,30 @@ int wmain(int argc, wchar_t** argv) {
         },
         .get_cli_status = [&](const std::string& provider) { return cli_accounts.status(provider); },
         .connect_cli = [&](const std::string& provider) { return cli_accounts.connect(provider); },
+        .browser_audio = &browser_audio,
     };
     if (token.empty() || !server.start(server_config)) {
         std::fprintf(stderr, "Failed to start the local server on port %d.\n", options.port);
         return 1;
     }
     std::printf("Pairing code: %d-%s\n", options.port, token.c_str());
+
+    // Keep settings reachable even when the initial local model takes a long time to load.
+    // A settings change wins over this startup request, including one made before the thread starts.
+    std::jthread initial_translator_loader([&] {
+        if (settings_generation.load(std::memory_order_acquire) != 0) return;
+        std::printf("Loading translation backend: %s\n", options.translator.c_str());
+        auto initial = create_translator(options, translator_config);
+        std::lock_guard save_lock(settings_save_mutex);
+        std::lock_guard lock(settings_mutex);
+        if (settings_generation.load(std::memory_order_acquire) != 0) return;
+        if (!initial) {
+            std::fprintf(stderr, "Translation backend failed to load. Select another backend in settings.\n");
+            return;
+        }
+        translator = std::move(initial);
+        std::printf("Translation backend ready: %s\n", options.translator.c_str());
+    });
 
     // 인식과 번역은 오디오를 받는 스레드와 따로 돌린다. 인식하는 동안에도 발화 구간을 계속 찾아야
     // 다음 발화의 인식을 제때 미리 시작할 수 있다.
@@ -697,6 +833,7 @@ int wmain(int argc, wchar_t** argv) {
     }
 
     const bool is_live = options.input_file.empty();
+    const bool trace_alignatt = !read_environment_variable("OVERLAY_ALIGNATT_REPLAY_TRACE").empty();
     OpenSentence sentence;
     // 음성 인식에 함께 알려 줄 맥락. 방송 이름과 용어, 직전에 인식한 말.
     std::string stt_names;
@@ -704,8 +841,10 @@ int wmain(int argc, wchar_t** argv) {
     uint64_t applied_settings_generation = 0;
     const auto translate_speech = [&](const RecognizedSpeech& speech) {
         std::lock_guard settings_lock(settings_mutex);
+        if (speech.audio_session != browser_audio.session()) return;
+        if (!translator) return;
         const uint64_t current_settings_generation = settings_generation.load(std::memory_order_acquire);
-        if (applied_settings_generation != current_settings_generation) {
+        if (applied_settings_generation != current_settings_generation || sentence.audio_session != speech.audio_session) {
             sentence = {};
             recent_speech.clear();
             applied_stream_info.clear();
@@ -793,12 +932,19 @@ int wmain(int argc, wchar_t** argv) {
         // 번역문이 만들어지는 동안 만들어진 부분부터 자막으로 보낸다. 긴 문장도 첫 낱말은 금방 뜬다.
         // 합친 문장을 다시 번역할 때는, 화면에 떠 있는 앞 구간의 번역보다 길어진 뒤에 바꿔서 자막이 줄었다 늘지 않게 한다.
         std::optional<Clock::time_point> first_shown_at;
+        const auto publish_subtitle = [&](const std::string& translation, bool final) {
+            // The browser uses source time to schedule subtitles against the delayed media clock.
+            if (speech.audio_session != browser_audio.session()) return sentence.subtitle;
+            return server.publish({sentence.source, translation, sentence.subtitle, speech.audio_session,
+                                   speech.source_ended_at_ms,
+                                   is_live ? to_ms(Clock::now() - speech.speech_ended_at) : 0, final});
+        };
         const Translator::PartialCallback show_partial = [&](std::string_view partial) {
             if (partial.size() <= sentence.translation.size()) {
                 return;
             }
             sentence.translation = partial;
-            sentence.subtitle = server.publish({sentence.source, sentence.translation, sentence.subtitle});
+            sentence.subtitle = publish_subtitle(sentence.translation, false);
             if (!first_shown_at) {
                 first_shown_at = Clock::now();
             }
@@ -809,6 +955,7 @@ int wmain(int argc, wchar_t** argv) {
             if (!merges) {
                 sentence = {};
             }
+            sentence.audio_session = speech.audio_session;
             // 쉬었다가 이어진 구간 사이는 띄워서 번역 모델이 경계를 알 수 있게 한다.
             // 쉬지 않고 이어진 구간은 일본어처럼 띄어 쓰지 않는 글이면 그대로 붙인다.
             if (!sentence.source.empty() && (speech.silence_before_ms >= vad_config.min_silence_ms ||
@@ -869,7 +1016,15 @@ int wmain(int argc, wchar_t** argv) {
         // 완성된 번역문으로 화면의 자막(만들어지던 중의 자막이나 합치기 전 앞 구간의 자막)을 바꾼다.
         if (!translation.empty()) {
             sentence.translation = translation;
-            sentence.subtitle = server.publish({sentence.source, translation, sentence.subtitle});
+            sentence.subtitle = publish_subtitle(translation, true);
+            if (trace_alignatt && speech.source_ended_at_ms > 0 && first_shown_at) {
+                const auto published_at = Clock::now();
+                std::fprintf(stderr, "alignatt_publish %llu %lld %lld %lld\n",
+                    static_cast<unsigned long long>(speech.stream_id),
+                    static_cast<long long>(speech.source_ended_at_ms),
+                    to_ms(*first_shown_at - speech.speech_ended_at),
+                    to_ms(published_at - speech.speech_ended_at));
+            }
         }
     };
     TranslationWorker translations(translate_speech);
@@ -879,7 +1034,9 @@ int wmain(int argc, wchar_t** argv) {
         {
             std::lock_guard lock(settings_view_mutex);
             cli = pending_settings.translator == "codex" || pending_settings.translator == "claude" ||
-                  pending_settings.translator == "codex-hybrid";
+                  pending_settings.translator == "codex-hybrid" ||
+                  ((pending_settings.translator == "remote" || pending_settings.translator == "remote-hybrid") &&
+                   pending_settings.llm_service != "omniroute");
         }
         // 화자 비교를 켰으면 개별 구간의 목소리를 유지한다.
         translations.set_batching(cli && !options.voice_match);
@@ -888,9 +1045,19 @@ int wmain(int argc, wchar_t** argv) {
 
     VadSegmenter vad;
     const VadCallbacks vad_callbacks{
-        .on_segment = [&](const SpeechSegment& segment) { worker.submit(segment); },
+        .on_segment = [&](const SpeechSegment& segment) {
+            if (trace_alignatt && processing_ended_at_ms > 0) {
+                std::fprintf(stderr, "alignatt_segment %llu %lld\n",
+                    static_cast<unsigned long long>(segment.stream_id),
+                    static_cast<long long>(processing_ended_at_ms - segment.waited_ms));
+            }
+            worker.submit(segment, processing_session, processing_ended_at_ms);
+        },
         .on_pause = [&](std::span<const float> samples) { worker.begin_early(samples); },
         .on_resume = [&] { worker.cancel_early(); },
+        .on_update = [&](const SpeechSegment& segment) {
+            worker.submit_update(segment, processing_session, processing_ended_at_ms);
+        },
     };
     const bool vad_ready = vad.init(options.vad_model, vad_config, vad_callbacks);
     if (!vad_ready) {
@@ -901,7 +1068,8 @@ int wmain(int argc, wchar_t** argv) {
     if (!is_live) {
         return run_file(options, config, vad, worker);
     }
-    const int result = run_live(options, config, vad_config, vad, worker, std::to_string(options.port) + "-" + token);
+    const int result = run_live(options, config, vad_config, vad, worker, std::to_string(options.port) + "-" + token,
+                                browser_audio, processing_session, processing_ended_at_ms);
     translations.stop();
     // 캡처와 WAV 저장은 run_live에서 끝냈다. Debug 인식 커널이 긴 연산 중이면
     // 작업 스레드 소멸자가 끝날 때까지 기다리므로, 사용자 종료 요청은 여기서 마친다.
