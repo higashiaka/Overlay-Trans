@@ -1,0 +1,27 @@
+include(FetchContent)
+if(POLICY CMP0135)
+    cmake_policy(SET CMP0135 NEW)
+endif()
+set(CMAKE_POLICY_DEFAULT_CMP0077 NEW)
+set(BUILD_SHARED_LIBS OFF)
+set(LLAMA_BUILD_COMMON OFF)
+set(LLAMA_BUILD_TESTS OFF)
+set(LLAMA_BUILD_TOOLS OFF)
+set(LLAMA_BUILD_EXAMPLES OFF)
+set(LLAMA_BUILD_SERVER OFF)
+set(LLAMA_CURL OFF)
+set(GGML_NATIVE OFF)
+set(GGML_LLAMAFILE OFF)
+# This version and Whisper v1.8.2 both use ggml 0.9.4. Define ggml once here.
+FetchContent_Declare(llama
+    URL https://codeload.github.com/ggml-org/llama.cpp/tar.gz/refs/tags/b6666
+    URL_HASH SHA256=2f8a5299101e5076b724c216aec9c86b7531068d8ea4dbeccbe72b46c67df5e1
+)
+FetchContent_MakeAvailable(llama)
+add_library(overlaytrans_translation STATIC Translate.cpp)
+target_include_directories(overlaytrans_translation PUBLIC ${PROJECT_SOURCE_DIR}/src)
+target_compile_features(overlaytrans_translation PUBLIC cxx_std_20)
+target_link_libraries(overlaytrans_translation PRIVATE llama)
+if(MSVC)
+    target_compile_options(overlaytrans_translation PRIVATE /W4 /utf-8)
+endif()
