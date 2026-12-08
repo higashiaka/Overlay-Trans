@@ -1,0 +1,11 @@
+{
+  "manifest_version": 3,
+  "minimum_chrome_version": "116",
+  "name": "Overlay-Trans Preview",
+  "version": "0.1.0",
+  "description": "로컬 앱이 만든 녹음 자막을 현재 페이지 위에 표시합니다.",
+  "permissions": ["activeTab", "scripting"],
+  "host_permissions": ["http://127.0.0.1/*"],
+  "background": { "service_worker": "background.mjs", "type": "module" },
+  "action": { "default_title": "Overlay-Trans", "default_popup": "popup.html" }
+}
