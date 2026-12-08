@@ -61,19 +61,20 @@ int WinHttpClient::post(const HttpsRequest& request, const DataCallback& on_data
     if (session_ == nullptr) {
         return 0;
     }
-    if (connection_ == nullptr || connected_host_ != request.host) {
+    const std::string endpoint = request.host + ":" + std::to_string(request.port);
+    if (connection_ == nullptr || connected_host_ != endpoint) {
         if (connection_ != nullptr) {
             WinHttpCloseHandle(connection_);
         }
-        connection_ = WinHttpConnect(session_, to_wide(request.host).c_str(), INTERNET_DEFAULT_HTTPS_PORT, 0);
-        connected_host_ = connection_ != nullptr ? request.host : std::string();
+        connection_ = WinHttpConnect(session_, to_wide(request.host).c_str(), request.port, 0);
+        connected_host_ = connection_ != nullptr ? endpoint : std::string();
         if (connection_ == nullptr) {
             return 0;
         }
     }
 
     RequestHandle handle{WinHttpOpenRequest(connection_, L"POST", to_wide(request.path).c_str(), nullptr,
-                                            WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE)};
+                                            WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, request.secure ? WINHTTP_FLAG_SECURE : 0)};
     if (handle.handle == nullptr) {
         return 0;
     }

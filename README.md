@@ -301,7 +301,7 @@ $ ./build/windows-x64/windows/Release/OverlayTransWin.exe --dump-wav capture.wav
 2. "개발자 모드"를 켜고 "압축해제된 확장 프로그램을 로드합니다"를 눌러 `extension` 폴더를 선택합니다.
 3. 앱을 실행하고, 콘솔에 출력된 `Pairing code: ...` 값을 복사합니다. (알림 영역 아이콘 메뉴의 "페어링 코드 복사"로도 복사할 수 있습니다.)
 4. 브라우저의 확장 프로그램 아이콘을 눌러 페어링 코드를 입력하고 "연결"을 누릅니다. (한 번만 하면 됩니다.)
-5. 팝업의 **번역 설정**에서 원본 음성 언어와 번역 언어를 고릅니다. 기본 번역 방식은 기기 내 번역이며 API 키가 필요하지 않습니다. DeepL, DeepL 초안 또는 실시간 비교 방식을 선택했다면 자신의 DeepL API 키를 입력하고 **설정 저장**을 누릅니다. GPT·Claude 계정 연결 방법은 아래를 참고하세요.
+5. 팝업의 **번역 설정**에서 원본 음성 언어와 번역 언어, 번역 조합을 고릅니다. **DeepL 단독 / 로컬 LLM / 원격 LLM 단독 / DeepL 초안 + 원격 LLM**을 지원합니다. 원격 LLM을 쓰는 조합에서는 **LLM 서비스**를 추가로 선택합니다. DeepL이 포함된 조합에는 자신의 DeepL API 키가 필요합니다.
 6. 설정을 저장하면 실행 중인 Windows 앱에 바로 전달됩니다. 새 언어와 번역 방식은 다음 발화부터 적용됩니다.
 7. 트위치나 유튜브에서 방송을 열면 영상 아래쪽에 자막이 표시됩니다. 이미 열려 있던 탭은 새로 고칩니다.
 
@@ -309,7 +309,7 @@ DeepL API 키는 확장 프로그램 저장소에 보관하지 않습니다. 앱
 
 #### GPT·Claude 계정으로 번역하기
 
-1. 번역 방식에서 **ChatGPT 구독** 또는 **Claude 계정 (Claude Code)**를 선택합니다.
+1. 번역 방식에서 **원격 LLM 단독** 또는 **DeepL 초안 + 원격 LLM**을 고르고, LLM 서비스에서 **ChatGPT (Codex)** 또는 **Claude Code**를 선택합니다.
 2. ChatGPT는 **Continue with ChatGPT**를 누르고 브라우저에서 본인 구독 사용 권한을 허용합니다. Windows 연결 창에서 전송 항목을 확인한 뒤 `YES`를 입력해 자동 번역을 켭니다. Claude는 **설치·로그인**을 누릅니다. 팝업이 닫히는 것이 불편하면 **설정 창에서 계속하기**를 누르세요.
 3. 브라우저에서 로그인을 마친 뒤 **연결 확인**을 누르고 연결된 계정이 표시되면 **설정 저장**을 누릅니다. 다음 발화부터 적용됩니다.
 
@@ -317,7 +317,13 @@ DeepL API 키는 확장 프로그램 저장소에 보관하지 않습니다. 앱
 
 모델 입력란은 비워 두면 CLI 기본 모델을 사용합니다. 특정 모델을 쓰려면 해당 계정에서 지원하는 모델 이름을 입력하세요. GPT와 Claude의 모델 설정은 각각 보관됩니다. 실행 옵션으로는 `--translator codex`, `--translator claude`, `--codex-model <모델>`, `--claude-model <모델>`을 사용할 수 있습니다. 저장된 번역 설정이 있으면 실행 옵션보다 우선합니다.
 
-**DeepL 초안 + ChatGPT 보정**은 DeepL API 키와 ChatGPT 구독 연결을 함께 사용합니다. DeepL 초안을 먼저 자막으로 표시하고, 상주 Codex가 원문·초안을 참고해 다듬은 결과가 완성되면 교체합니다. 보정 중에는 초안을 유지하므로 토큰마다 짧은 글자로 바뀌는 깜빡임이 없습니다. Codex 호출이 실패하면 DeepL 초안을 유지하고, DeepL 초안이 실패하면 Codex가 원문을 직접 번역합니다. 기기 내 번역 모델은 필요하지 않습니다. 실행 옵션은 `--translator codex-hybrid --codex-model gpt-6.1-sol`입니다.
+**DeepL 초안 + 원격 LLM**은 DeepL 초안을 먼저 자막으로 표시하고, 선택한 서비스가 원문·초안을 참고해 다듬은 결과가 완성되면 교체합니다. 보정 중에는 초안을 유지합니다. 원격 호출이 실패하면 DeepL 초안을 유지하고, DeepL 초안이 실패하면 원격 LLM이 원문을 직접 번역합니다. 기기 내 번역 모델은 필요하지 않습니다. 실행 옵션은 `--translator remote-hybrid --llm-service codex --codex-model <모델>`입니다. 원격 단독은 `--translator remote`를 사용합니다. 기존 `codex`, `claude`, `codex-hybrid`, 로컬 하이브리드·비교 설정도 계속 읽을 수 있습니다.
+
+#### OmniRoute로 번역하기
+
+원격 LLM 조합에서 **LLM 서비스 → OmniRoute**를 선택하고 API 주소(기본 `http://localhost:20128/v1`), OmniRoute에서 설정한 모델 ID 또는 콤보 이름, 필요한 경우 API 키를 입력합니다. [OmniRoute](https://github.com/cheaper-inference/OmniRoute)의 OpenAI 호환 `/chat/completions` API로 번역을 요청합니다. HTTP와 HTTPS 주소를 지원합니다. 번역 원문·최근 번역·방송 정보·채팅·용어집과, 하이브리드에서는 DeepL 초안을 함께 전달합니다. 현재 응답은 완성된 번역 단위로 표시합니다.
+
+OmniRoute API 키도 DeepL 키와 같이 Windows 사용자 계정으로 암호화해 저장하며, 설정 조회 시 키 원문은 반환하지 않습니다. 키 입력을 비우면 기존 키를 유지합니다. 실행 옵션으로 `--translator remote --llm-service omniroute --omniroute-url http://localhost:20128/v1 --omniroute-model <모델>`을 사용할 수 있고, 키는 `OMNIROUTE_API_KEY` 환경 변수로도 지정할 수 있습니다. 저장된 설정이 있으면 실행 옵션보다 우선합니다.
 
 ChatGPT 번역은 연결한 구독이 허용하는 사용량을 소비하며 OpenAI API 키 입력이나 별도 API 결제가 필요하지 않습니다. 공유 사용량 한도와 계정의 ChatGPT 크레딧 설정이 적용됩니다. 음성 인식 원문, 최근 번역, 설정한 용어집·방송 정보·채팅 맥락이 선택한 서비스로 전송됩니다. ChatGPT는 Codex App Server 프로세스를 재사용하면서 번역 요청마다 새 대화를 열고, 생성되는 번역부터 자막으로 표시합니다. 직전 자막은 최대 3개, JSON 기준 1,800바이트까지 참고하며 방송 맥락이 바뀌면 이전 자막 기록을 비웁니다. Claude는 요청마다 CLI를 실행합니다. 호출은 45초 후 중단되며, 사용 한도, 로그인 만료, 잘못된 모델, 시간 초과로 번역이 실패하면 기존 동작대로 원문을 표시합니다. 번역 중에는 파일·명령 실행 도구와 MCP를 끄고 별도 임시 폴더에서 실행합니다.
 

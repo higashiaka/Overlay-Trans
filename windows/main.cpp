@@ -5,6 +5,7 @@
 #include "capture/audio_file_reader.h"
 #include "capture/loopback_capture.h"
 #include "inference/deepl_translator.h"
+#include "inference/omniroute_translator.h"
 #include "inference/drafted_translator.h"
 #include "inference/hardware_profile.h"
 #include "inference/recognition_worker.h"
@@ -68,12 +69,16 @@ struct Options {
     std::filesystem::path glossary;    // 번역 용어집 파일. 비어 있으면 사용하지 않는다.
     std::string language = "auto";
     std::string stt_hint;  // STT에 미리 알려 줄 이름과 용어
-    // local, deepl, hybrid, compare, codex(GPT CLI), claude(Claude Code)
+    // local, deepl, remote, remote-hybrid; legacy modes remain supported.
     std::string translator = "local";
     std::string target_language = "Korean";
     std::string deepl_key;
     std::string codex_model;
     std::string claude_model;
+    std::string llm_service = "codex";
+    std::string omniroute_url = "http://localhost:20128/v1";
+    std::string omniroute_model;
+    std::string omniroute_key;
     bool chat_context = false;  // 확장 프로그램이 보낸 채팅을 번역 맥락으로 쓸지
     bool early_stt = true;  // 발화가 끝났다고 확정되기 전에 인식을 미리 시작할지
     bool merge_sentences = true;  // 끊어서 내보낸 말이 이어지면 합쳐서 다시 번역할지
@@ -157,6 +162,12 @@ Options parse_options(int argc, wchar_t** argv) {
             options.early_stt = value != L"off";
         } else if (name == L"--translator") {
             options.translator = to_utf8(value);
+        } else if (name == L"--llm-service") {
+            options.llm_service = to_utf8(value);
+        } else if (name == L"--omniroute-url") {
+            options.omniroute_url = to_utf8(value);
+        } else if (name == L"--omniroute-model") {
+            options.omniroute_model = to_utf8(value);
         } else if (name == L"--codex-model") {
             options.codex_model = to_utf8(value);
         } else if (name == L"--claude-model") {
@@ -238,7 +249,7 @@ std::unique_ptr<Translator> create_translator(const Options& options, Translator
             options.translator == "codex" ? options.codex_model : options.claude_model, std::move(config));
     }
     const bool uses_deepl = options.translator == "deepl" || options.translator == "hybrid" ||
-                            options.translator == "compare" || options.translator == "codex-hybrid";
+                            options.translator == "compare" || options.translator == "codex-hybrid" || options.translator == "remote-hybrid";
     DeepLTranslatorConfig deepl_config;
     if (uses_deepl) {
         deepl_config.api_key = options.deepl_key.empty() ? read_environment_variable("DEEPL_API_KEY") : options.deepl_key;
@@ -254,6 +265,25 @@ std::unique_ptr<Translator> create_translator(const Options& options, Translator
     }
     if (options.translator == "deepl") {
         return std::make_unique<DeepLTranslator>(std::make_unique<WinHttpClient>(), config, deepl_config);
+    }
+    if (options.translator == "remote" || options.translator == "remote-hybrid") {
+        config.reference_drafts = options.translator == "remote-hybrid";
+        std::unique_ptr<Translator> remote;
+        if (options.llm_service == "omniroute") {
+            HttpsRequest endpoint;
+            if (options.omniroute_model.empty() || !parse_omniroute_url(options.omniroute_url, endpoint)) return {};
+            remote = std::make_unique<OmniRouteTranslator>(std::make_unique<WinHttpClient>(), config,
+                options.omniroute_url, options.omniroute_key, options.omniroute_model);
+        } else if (options.llm_service == "codex" || options.llm_service == "claude") {
+            remote = std::make_unique<CliTranslator>(options.llm_service,
+                options.llm_service == "codex" ? options.codex_model : options.claude_model, config);
+        } else {
+            return {};
+        }
+        if (options.translator == "remote") return remote;
+        return std::make_unique<DraftedTranslator>(
+            std::make_unique<DeepLTranslator>(std::make_unique<WinHttpClient>(), config, deepl_config),
+            std::move(remote), config.target_language, true);
     }
     if (options.translator == "codex-hybrid") {
         config.reference_drafts = true;
@@ -576,7 +606,12 @@ int wmain(int argc, wchar_t** argv) {
         options.deepl_key = saved_settings.deepl_key;
         options.codex_model = saved_settings.codex_model;
         options.claude_model = saved_settings.claude_model;
+        options.llm_service = saved_settings.llm_service;
+        options.omniroute_url = saved_settings.omniroute_url;
+        options.omniroute_model = saved_settings.omniroute_model;
+        options.omniroute_key = saved_settings.omniroute_key;
     }
+    if (options.omniroute_key.empty()) options.omniroute_key = read_environment_variable("OMNIROUTE_API_KEY");
     const CaptureConfig config;
     VadConfig vad_config;
     vad_config.max_speech_ms = options.stt_max_buffer_ms;
@@ -637,6 +672,10 @@ int wmain(int argc, wchar_t** argv) {
     pending_settings.translator = options.translator;
     pending_settings.codex_model = options.codex_model;
     pending_settings.claude_model = options.claude_model;
+    pending_settings.llm_service = options.llm_service;
+    pending_settings.omniroute_url = options.omniroute_url;
+    pending_settings.omniroute_model = options.omniroute_model;
+    pending_settings.omniroute_key = options.omniroute_key;
     if (pending_settings.deepl_key.empty()) pending_settings.deepl_key = read_environment_variable("DEEPL_API_KEY");
     pending_settings.has_deepl_key = !pending_settings.deepl_key.empty();
     std::atomic<uint64_t> settings_generation{0};
@@ -706,8 +745,12 @@ int wmain(int argc, wchar_t** argv) {
             }
             std::lock_guard lock(settings_mutex);
             const bool uses_deepl = settings.translator == "deepl" || settings.translator == "hybrid" ||
-                                    settings.translator == "compare" || settings.translator == "codex-hybrid";
-            const bool rebuild = !translator || settings.translator != previous.translator ||
+                                    settings.translator == "compare" || settings.translator == "codex-hybrid" || settings.translator == "remote-hybrid";
+            const bool remote_changed = (settings.translator == "remote" || settings.translator == "remote-hybrid") &&
+                (settings.llm_service != previous.llm_service || settings.codex_model != previous.codex_model ||
+                 settings.claude_model != previous.claude_model || settings.omniroute_url != previous.omniroute_url ||
+                 settings.omniroute_model != previous.omniroute_model || settings.omniroute_key != previous.omniroute_key);
+            const bool rebuild = remote_changed || !translator || settings.translator != previous.translator ||
                                  settings.target_language != previous.target_language ||
                                  ((settings.translator == "codex" || settings.translator == "codex-hybrid") &&
                                   settings.codex_model != previous.codex_model) ||
@@ -725,6 +768,10 @@ int wmain(int argc, wchar_t** argv) {
                 requested.deepl_key = settings.deepl_key;
                 requested.codex_model = settings.codex_model;
                 requested.claude_model = settings.claude_model;
+                requested.llm_service = settings.llm_service;
+                requested.omniroute_url = settings.omniroute_url;
+                requested.omniroute_model = settings.omniroute_model;
+                requested.omniroute_key = settings.omniroute_key;
                 TranslatorConfig requested_config = translator_config;
                 requested_config.target_language = settings.target_language;
                 replacement = create_translator(requested, requested_config);
@@ -974,7 +1021,9 @@ int wmain(int argc, wchar_t** argv) {
         {
             std::lock_guard lock(settings_view_mutex);
             cli = pending_settings.translator == "codex" || pending_settings.translator == "claude" ||
-                  pending_settings.translator == "codex-hybrid";
+                  pending_settings.translator == "codex-hybrid" ||
+                  ((pending_settings.translator == "remote" || pending_settings.translator == "remote-hybrid") &&
+                   pending_settings.llm_service != "omniroute");
         }
         // 화자 비교를 켰으면 개별 구간의 목소리를 유지한다.
         translations.set_batching(cli && !options.voice_match);

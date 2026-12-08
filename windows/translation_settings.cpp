@@ -62,16 +62,23 @@ TranslationSettings load_translation_settings() {
     settings.translator = body.value("translator", "local");
     settings.codex_model = body.value("codex_model", "");
     settings.claude_model = body.value("claude_model", "");
-    auto encrypted = hex_decode(body.value("deepl_key_protected", ""));
-    if (!encrypted.empty()) {
-        DATA_BLOB input{static_cast<DWORD>(encrypted.size()), encrypted.data()};
-        DATA_BLOB output{};
-        if (CryptUnprotectData(&input, nullptr, nullptr, nullptr, nullptr, 0, &output)) {
-            settings.deepl_key.assign(reinterpret_cast<const char*>(output.pbData), output.cbData);
-            SecureZeroMemory(output.pbData, output.cbData);
-            LocalFree(output.pbData);
+    settings.llm_service = body.value("llm_service", "codex");
+    settings.omniroute_url = body.value("omniroute_url", "http://localhost:20128/v1");
+    settings.omniroute_model = body.value("omniroute_model", "");
+    for (const auto& name : {"deepl", "omniroute"}) {
+        auto encrypted = hex_decode(body.value(std::string(name) + "_key_protected", ""));
+        if (!encrypted.empty()) {
+            DATA_BLOB input{static_cast<DWORD>(encrypted.size()), encrypted.data()};
+            DATA_BLOB output{};
+            if (CryptUnprotectData(&input, nullptr, nullptr, nullptr, nullptr, 0, &output)) {
+                auto& key = std::string(name) == "deepl" ? settings.deepl_key : settings.omniroute_key;
+                key.assign(reinterpret_cast<const char*>(output.pbData), output.cbData);
+                SecureZeroMemory(output.pbData, output.cbData);
+                LocalFree(output.pbData);
+            }
         }
     }
+    settings.has_omniroute_key = !settings.omniroute_key.empty();
     settings.has_deepl_key = !settings.deepl_key.empty();
     return settings;
 }
@@ -84,13 +91,17 @@ bool save_translation_settings(const TranslationSettings& settings) {
     if (error) return false;
     nlohmann::json body{{"source_language", settings.source_language},
                         {"target_language", settings.target_language}, {"translator", settings.translator},
-                        {"codex_model", settings.codex_model}, {"claude_model", settings.claude_model}};
-    if (!settings.deepl_key.empty()) {
-        DATA_BLOB input{static_cast<DWORD>(settings.deepl_key.size()),
-                        reinterpret_cast<BYTE*>(const_cast<char*>(settings.deepl_key.data()))};
+                        {"codex_model", settings.codex_model}, {"claude_model", settings.claude_model},
+                        {"llm_service", settings.llm_service}, {"omniroute_url", settings.omniroute_url},
+                        {"omniroute_model", settings.omniroute_model}};
+    for (const auto& name : {"deepl", "omniroute"}) {
+        const auto& key = std::string(name) == "deepl" ? settings.deepl_key : settings.omniroute_key;
+        if (key.empty()) continue;
+        DATA_BLOB input{static_cast<DWORD>(key.size()),
+                        reinterpret_cast<BYTE*>(const_cast<char*>(key.data()))};
         DATA_BLOB output{};
         if (!CryptProtectData(&input, nullptr, nullptr, nullptr, nullptr, 0, &output)) return false;
-        body["deepl_key_protected"] = hex_encode(output.pbData, output.cbData);
+        body[std::string(name) + "_key_protected"] = hex_encode(output.pbData, output.cbData);
         LocalFree(output.pbData);
     }
     const auto temporary = path.string() + ".tmp";

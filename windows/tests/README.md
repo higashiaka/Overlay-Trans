@@ -4,12 +4,14 @@
 
 ```powershell
 cmake --preset windows-x64 -DOVERLAY_BUILD_CLI_TESTS=ON
-cmake --build build/windows-x64 --config Release --target overlay_cli_tests
+cmake --build build/windows-x64 --config Release --target overlay_cli_tests overlay_omniroute_tests
 ctest --test-dir build/windows-x64/windows -C Release --output-on-failure
 node --test extension/tests/cli-settings.test.cjs
 ```
 
 ARM64 프리셋에서는 빌드 폴더를 `build/arm64`로 바꾸고 `--config Release`와 `-C Release`를 생략합니다. Codex의 상주 프로세스·대화 재사용, 스트리밍, 맥락 초기화, 실패 후 재연결도 실제 모델 호출 없이 검증합니다.
+
+`overlay_omniroute_tests`는 가짜 응답과 로컬 HTTP 서버로 OmniRoute 요청의 모델·인증·초안·채팅·이력, 주소 검증, 실제 WinHTTP 전송, 원격 실패 시 초안 유지, 네 가지 번역 조합의 설정 검증을 확인합니다. 외부 모델이나 실제 API 키는 사용하지 않습니다.
 
 로그인한 Codex CLI가 있는 환경에서는 실제 번역도 확인할 수 있습니다. 이 검증은 해당 계정으로 모델을 한 번 호출합니다.
 

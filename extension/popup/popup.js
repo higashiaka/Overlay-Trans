@@ -38,6 +38,14 @@ const keyStatus = document.getElementById("key-status");
 const saveButton = document.getElementById("save-settings");
 const settingsResult = document.getElementById("settings-result");
 let hasDeeplKey = false;
+let hasOmnirouteKey = false;
+const llmService = document.getElementById("llm-service");
+const llmServiceFields = document.getElementById("llm-service-fields");
+const omnirouteFields = document.getElementById("omniroute-fields");
+const omnirouteUrl = document.getElementById("omniroute-url");
+const omnirouteModel = document.getElementById("omniroute-model");
+const omnirouteKey = document.getElementById("omniroute-key");
+const omnirouteKeyStatus = document.getElementById("omniroute-key-status");
 const cliFields = document.getElementById("cli-fields");
 const cliStatus = document.getElementById("cli-status");
 const cliConnect = document.getElementById("cli-connect");
@@ -47,9 +55,11 @@ const cliModels = { codex: "", claude: "" };
 let selectedCli = null;
 let cliStatusPending = false;
 
-function isCli() { return ["codex", "claude", "codex-hybrid"].includes(translator.value); }
-function cliProvider() { return translator.value === "codex-hybrid" ? "codex" : translator.value; }
-function usesDeepl() { return ["deepl", "hybrid", "compare", "codex-hybrid"].includes(translator.value); }
+function isRemote() { return ["remote", "remote-hybrid"].includes(translator.value); }
+function isCli() { return isRemote() && ["codex", "claude"].includes(llmService.value); }
+function cliProvider() { return llmService.value; }
+function usesDeepl() { return ["deepl", "remote-hybrid", "hybrid", "compare"].includes(translator.value); }
+function selection() { return `${translator.value}:${llmService.value}`; }
 
 // 팝업 파일만 갱신되고 서비스 워커가 이전 버전인 경우에도 계정 연결은 동작해야 한다.
 async function requestCli(provider, connect = false) {
@@ -77,6 +87,8 @@ function updateDeeplFields() {
   selectedCli = isCli() ? cliProvider() : null;
   deeplFields.hidden = !usesDeepl();
   cliFields.hidden = !selectedCli;
+  llmServiceFields.hidden = !isRemote();
+  omnirouteFields.hidden = !(isRemote() && llmService.value === "omniroute");
   if (selectedCli) {
     cliModel.value = cliModels[selectedCli];
     cliStatus.textContent = "계정 연결 확인 중…";
@@ -86,7 +98,7 @@ function updateDeeplFields() {
 
 async function refreshCliStatus(manual = false) {
   if (!isCli() || cliStatusPending) return;
-  const mode = translator.value;
+  const mode = selection();
   const provider = cliProvider();
   cliStatusPending = true;
   cliRefresh.disabled = true;
@@ -94,7 +106,7 @@ async function refreshCliStatus(manual = false) {
   cliStatus.textContent = "계정 연결 확인 중…";
   try {
     const response = await requestCli(provider);
-    if (mode !== translator.value) return;
+    if (mode !== selection()) return;
     if (!response?.ok) {
       cliStatus.textContent = cliFailureText(response?.reason);
       cliConnect.disabled = false;
@@ -105,7 +117,7 @@ async function refreshCliStatus(manual = false) {
     cliConnect.disabled = account.connecting;
     cliConnect.textContent = account.connecting ? "로그인 진행 중…" : provider === "codex" ? (account.logged_in ? "ChatGPT 연결 관리" : "Continue with ChatGPT") : account.logged_in ? "다시 로그인" : account.installed ? "계정 로그인" : "설치·로그인";
   } catch {
-    if (mode === translator.value) {
+    if (mode === selection()) {
       cliStatus.textContent = cliFailureText();
       cliConnect.disabled = false;
     }
@@ -113,7 +125,7 @@ async function refreshCliStatus(manual = false) {
     cliStatusPending = false;
     cliRefresh.disabled = false;
     cliRefresh.textContent = "연결 확인";
-    if (mode !== translator.value && isCli()) refreshCliStatus();
+    if (mode !== selection() && isCli()) refreshCliStatus();
   }
 }
 
@@ -128,7 +140,15 @@ async function loadSettings() {
   settingsResult.textContent = "";
   sourceLanguage.value = response.settings.source_language;
   targetLanguage.value = response.settings.target_language;
-  translator.value = response.settings.translator;
+  const previousMode = response.settings.translator;
+  translator.value = ["codex", "claude"].includes(previousMode) ? "remote"
+    : previousMode === "codex-hybrid" ? "remote-hybrid" : previousMode;
+  llmService.value = previousMode === "claude" ? "claude"
+    : ["codex", "codex-hybrid"].includes(previousMode) ? "codex" : response.settings.llm_service || "codex";
+  omnirouteUrl.value = response.settings.omniroute_url || "http://localhost:20128/v1";
+  omnirouteModel.value = response.settings.omniroute_model || "";
+  hasOmnirouteKey = Boolean(response.settings.has_omniroute_key);
+  omnirouteKeyStatus.textContent = hasOmnirouteKey ? "기존 API 키가 앱에 저장되어 있습니다." : "저장된 API 키가 없습니다.";
   hasDeeplKey = response.settings.has_deepl_key;
   selectedCli = null;
   cliModels.codex = response.settings.codex_model ?? "";
@@ -164,6 +184,7 @@ async function pair() {
 
 pairButton.addEventListener("click", pair);
 translator.addEventListener("change", updateDeeplFields);
+llmService.addEventListener("change", updateDeeplFields);
 cliRefresh.addEventListener("click", () => refreshCliStatus(true));
 document.getElementById("open-settings").addEventListener("click", async () => {
   try {
@@ -173,19 +194,19 @@ document.getElementById("open-settings").addEventListener("click", async () => {
   }
 });
 cliConnect.addEventListener("click", async () => {
-  const mode = translator.value;
+  const mode = selection();
   const provider = cliProvider();
   if (!isCli()) return;
   cliConnect.disabled = true;
   cliStatus.textContent = "로그인 창을 여는 중…";
   try {
     const response = await requestCli(provider, true);
-    if (mode !== translator.value) return;
+    if (mode !== selection()) return;
     cliStatus.textContent = response?.ok
       ? "열린 창에서 설치·로그인을 마친 뒤 연결 확인을 누르세요."
       : cliFailureText(response?.reason);
   } catch {
-    if (mode === translator.value) cliStatus.textContent = cliFailureText();
+    if (mode === selection()) cliStatus.textContent = cliFailureText();
   } finally {
     cliConnect.disabled = false;
   }
@@ -193,6 +214,10 @@ cliConnect.addEventListener("click", async () => {
 saveButton.addEventListener("click", async () => {
   if (usesDeepl() && !deeplKey.value.trim() && !hasDeeplKey) {
     settingsResult.textContent = "DeepL 번역을 사용하려면 API 키를 입력하세요.";
+    return;
+  }
+  if (isRemote() && llmService.value === "omniroute" && (!omnirouteUrl.value.trim() || !omnirouteModel.value.trim())) {
+    settingsResult.textContent = "OmniRoute API 주소와 모델을 입력하세요.";
     return;
   }
   saveButton.disabled = true;
@@ -205,14 +230,22 @@ saveButton.addEventListener("click", async () => {
       source_language: sourceLanguage.value,
       target_language: targetLanguage.value,
       translator: translator.value,
+      llm_service: llmService.value,
+      omniroute_url: omnirouteUrl.value.trim(),
+      omniroute_model: omnirouteModel.value.trim(),
+      ...(omnirouteKey.value.trim() ? { omniroute_key: omnirouteKey.value.trim() } : {}),
       codex_model: cliModels.codex,
       claude_model: cliModels.claude,
       ...(deeplKey.value.trim() ? { deepl_key: deeplKey.value.trim() } : {}),
     },
   });
+  const enteredOmnirouteKey = Boolean(omnirouteKey.value.trim());
+  omnirouteKey.value = "";
   deeplKey.value = "";
   saveButton.disabled = false;
   if (response?.ok) {
+    hasOmnirouteKey = enteredOmnirouteKey || hasOmnirouteKey;
+    omnirouteKeyStatus.textContent = hasOmnirouteKey ? "기존 API 키가 앱에 저장되어 있습니다." : "저장된 API 키가 없습니다.";
     hasDeeplKey = enteredNewKey || hasDeeplKey;
     keyStatus.textContent = hasDeeplKey ? "기존 API 키가 앱에 저장되어 있습니다." : "저장된 API 키가 없습니다.";
     settingsResult.textContent = "저장했습니다. 다음 발화부터 적용됩니다.";
