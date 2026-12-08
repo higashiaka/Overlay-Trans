@@ -60,3 +60,17 @@ Thumbs.db
 
 # ==== Local test audio (방송 녹음 파일) ====
 sample/
+
+# Local presentation materials and handoff notes
+/KakaoTalk_20261202_144018387.mp4
+/KakaoTalk_20261202_145805446.mp4
+/KakaoTalk_20261202_145810569.mp4
+/Overlay-Trans-presentation-context.pptx
+/Overlay-Trans-presentation.html
+/Overlay-Trans-presentation.pptx
+/docs/handoffs/issue-77.md
+/docs/handoffs/issue-78.md
+/docs/handoffs/issue-79.md
+/docs/handoffs/issue-80.md
+/발표대본.md
+/발표대본_상세본.md
