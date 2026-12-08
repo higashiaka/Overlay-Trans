@@ -99,4 +99,33 @@ size_t alignatt_utf8_prefix(const std::vector<std::string>& pieces, size_t accep
     return boundary;
 }
 
+size_t alignatt_word_prefix(const std::vector<std::string>& pieces, size_t accepted,
+    size_t committed, const std::string& language) {
+    if (language != "en" && language != "ja") return accepted;
+    const auto is_space = [](char value) {
+        return value == ' ' || value == '\t' || value == '\r' || value == '\n';
+    };
+    size_t boundary = committed;
+    std::string prefix;
+    const auto ends_with = [&](const std::string& suffix) {
+        return prefix.size() >= suffix.size() &&
+            prefix.compare(prefix.size() - suffix.size(), suffix.size(), suffix) == 0;
+    };
+    for (size_t i = 0; i < accepted; ++i) {
+        prefix += pieces[i];
+        if (i < committed || prefix.empty()) continue;
+        const char trailing = prefix.back();
+        const bool punctuation = trailing == '.' || trailing == '!' || trailing == '?';
+        const bool japanese_punctuation = language == "ja" &&
+            (ends_with("\u3002") || ends_with("\u3001") || ends_with("\uFF01") || ends_with("\uFF1F"));
+        const bool english_space = language == "en" && i + 1 < pieces.size() &&
+            !pieces[i + 1].empty() && is_space(pieces[i + 1].front());
+        if (punctuation || japanese_punctuation || english_space ||
+            (language == "en" && is_space(trailing))) {
+            boundary = i + 1;
+        }
+    }
+    return boundary;
+}
+
 }  // namespace overlay_trans

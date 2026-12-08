@@ -42,5 +42,12 @@ int main() {
     CHECK(alignatt_utf8_prefix({"a", "\xED\xA0\x80"}, 2) == 1); // invalid surrogate
     CHECK(alignatt_utf8_prefix({"\xF0\x9F", "\x98\x80"}, 1) == 0);
     CHECK(alignatt_utf8_prefix({"\xF0\x9F", "\x98\x80"}, 2) == 2);
+    CHECK(alignatt_word_prefix({"trans", "lation", " starts"}, 1, 0, "en") == 0);
+    CHECK(alignatt_word_prefix({"trans", "lation", " starts"}, 2, 0, "en") == 2);
+    CHECK(alignatt_word_prefix({"translation", " starts"}, 2, 1, "en") == 1);
+    CHECK(alignatt_word_prefix({"I", " don", "'t", " know"}, 2, 0, "en") == 1);
+    CHECK(alignatt_word_prefix({"わかん", "ない", "。"}, 1, 0, "ja") == 0);
+    CHECK(alignatt_word_prefix({"わかん", "ない", "。", "次"}, 4, 0, "ja") == 3);
+    CHECK(alignatt_word_prefix({"translation", " starts"}, 2, 0, "de") == 2);
     std::puts("AlignAtt policy tests passed");
 }
