@@ -5,6 +5,9 @@
 #ifdef OVERLAYTRANS_ENABLE_TRANSLATION
 #include "overlaytrans/translation/Translate.h"
 #endif
+#ifdef OVERLAYTRANS_ENABLE_SUBTITLE_PIPELINE
+#include "SubtitleCommand.h"
+#endif
 
 #include <filesystem>
 #include <fstream>
@@ -28,21 +31,41 @@ int main(int argc, char** argv) {
     const bool inspect = command == ARGUMENT("inspect-wav") && argc == 3;
     const bool recognize = command == ARGUMENT("transcribe") && argc == 5;
     const bool translate = command == ARGUMENT("translate") && argc == 5;
-    if (!inspect && !recognize && !translate) {
+    const bool exportSubtitle = command == ARGUMENT("subtitle") && argc == 8;
+    if (!inspect && !recognize && !translate && !exportSubtitle) {
         std::cerr << "Usage: overlaytrans inspect-wav FILE.wav\n"
                      "       overlaytrans transcribe MODEL.bin FILE.wav LANGUAGE\n"
-                     "       overlaytrans translate MODEL.gguf TEXT.txt TARGET_LANGUAGE\n";
+                     "       overlaytrans translate MODEL.gguf TEXT.txt TARGET_LANGUAGE\n"
+                     "       overlaytrans subtitle SPEECH_MODEL TRANSLATION_MODEL FILE.wav SOURCE_LANGUAGE TARGET_LANGUAGE OUTPUT.srt\n";
         return 2;
     }
     try {
-        std::string language;
-        if (!inspect) {
-            for (auto character : Argument(argv[4])) {
+        auto ascii = [](Argument argument) {
+            std::string result;
+            for (auto character : argument) {
                 if (character < 0 || character > 127)
                     throw std::runtime_error("Expected ASCII language argument");
-                language.push_back(static_cast<char>(character));
+                result.push_back(static_cast<char>(character));
             }
+            return result;
+        };
+        if (exportSubtitle) {
+#ifdef OVERLAYTRANS_ENABLE_SUBTITLE_PIPELINE
+            const auto subtitle = overlaytrans::command::createSubtitleFromWav(
+                argv[2], argv[3], argv[4], ascii(argv[5]), ascii(argv[6]));
+            const auto srt = overlaytrans::subtitle::toSrt(subtitle);
+            std::ofstream output(std::filesystem::path(argv[7]), std::ios::binary);
+            if (!output) throw std::runtime_error("Cannot open subtitle output file");
+            output.write(srt.data(), static_cast<std::streamsize>(srt.size()));
+            output.close();
+            if (!output) throw std::runtime_error("Cannot write subtitle output file");
+            std::cout << "Subtitle written\n";
+            return 0;
+#else
+            throw std::runtime_error("Subtitle generation requires speech and translation support");
+#endif
         }
+        const auto language = inspect ? std::string() : ascii(argv[4]);
         if (translate) {
 #ifdef OVERLAYTRANS_ENABLE_TRANSLATION
             std::ifstream input(std::filesystem::path(argv[3]), std::ios::binary);

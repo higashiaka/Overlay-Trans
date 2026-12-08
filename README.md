@@ -26,4 +26,4 @@ legacy/           # 기존 소스, 의존성, 빌드·배포 설정
 
 기술 구성은 C++ Windows 네이티브 앱 + JavaScript 브라우저 확장, CMake를 유지합니다.
 
-16kHz 모노 PCM16 WAV 검사(`inspect-wav`), Whisper CPU 음성 인식(`transcribe`), GGUF 모델 CPU 번역(`translate`)을 구현했습니다. 자막 표시는 이후 단계입니다. [구현 순서와 빌드 방법](docs/reimplementation.md)을 참고하세요.
+16kHz 모노 PCM16 WAV 검사(`inspect-wav`), Whisper CPU 음성 인식(`transcribe`), GGUF 모델 CPU 번역(`translate`), 이들을 연결한 이중 언어 SRT 생성(`subtitle`)을 구현했습니다. 브라우저 표시는 이후 단계입니다. [구현 순서와 빌드 방법](docs/reimplementation.md)을 참고하세요.
