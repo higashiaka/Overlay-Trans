@@ -42,6 +42,11 @@ struct TranslationSettings {
     bool has_deepl_key = false;
     std::string codex_model;
     std::string claude_model;
+    std::string llm_service = "codex";
+    std::string omniroute_url = "http://localhost:20128/v1";
+    std::string omniroute_model;
+    std::string omniroute_key;
+    bool has_omniroute_key = false;
 };
 
 struct CliAccountStatus {

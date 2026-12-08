@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <functional>
 #include <string>
 #include <string_view>
@@ -13,6 +14,8 @@ struct HttpsRequest {
     std::string path;  // 예: /v1/messages
     std::vector<std::pair<std::string, std::string>> headers;
     std::string body;
+    uint16_t port = 443;
+    bool secure = true;
 };
 
 // HTTPS 요청을 보내는 부분. 운영체제마다 쓸 수 있는 TLS 구현이 달라서 플랫폼 쪽에서 만들어 넘긴다.
