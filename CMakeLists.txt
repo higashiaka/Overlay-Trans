@@ -1,0 +1,20 @@
+cmake_minimum_required(VERSION 3.21)
+project(OverlayTrans VERSION 0.1.0 LANGUAGES CXX)
+
+add_library(overlaytrans_audio src/overlaytrans/audio/WavInput.cpp)
+target_include_directories(overlaytrans_audio PUBLIC src)
+target_compile_features(overlaytrans_audio PUBLIC cxx_std_20)
+set_target_properties(overlaytrans_audio PROPERTIES CXX_EXTENSIONS OFF)
+if(MSVC)
+    target_compile_options(overlaytrans_audio PRIVATE /W4 /utf-8)
+endif()
+
+add_executable(overlaytrans src/overlaytrans/command/main.cpp)
+target_link_libraries(overlaytrans PRIVATE overlaytrans_audio)
+
+include(CTest)
+if(BUILD_TESTING)
+    add_executable(wav_input_tests tests/audio/WavInputTests.cpp)
+    target_link_libraries(wav_input_tests PRIVATE overlaytrans_audio)
+    add_test(NAME audio.wav_input COMMAND wav_input_tests)
+endif()
