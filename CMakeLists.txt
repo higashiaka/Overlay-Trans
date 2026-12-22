@@ -1,5 +1,6 @@
 cmake_minimum_required(VERSION 3.21)
 project(OverlayTrans VERSION 0.1.0 LANGUAGES C CXX)
+add_subdirectory(src/overlaytrans/command/extension)
 
 option(OVERLAYTRANS_ENABLE_SPEECH "Build CPU speech recognition with whisper.cpp" ON)
 option(OVERLAYTRANS_ENABLE_TRANSLATION "Build CPU translation with llama.cpp" ON)
@@ -54,10 +55,25 @@ endif()
 include(CTest)
 if(BUILD_TESTING)
     if(OVERLAYTRANS_ENABLE_SERVER)
+        add_executable(subtitle_server_helper tests/network/SubtitleServerHelper.cpp)
+        target_link_libraries(subtitle_server_helper PRIVATE overlaytrans_network)
+    endif()
+    find_program(OVERLAYTRANS_NODE_EXECUTABLE node)
+    if(OVERLAYTRANS_NODE_EXECUTABLE)
+        set(browser_test_environment "OVERLAYTRANS_EXTENSION_DIR=${PROJECT_BINARY_DIR}/extension")
+        if(TARGET subtitle_server_helper)
+            list(APPEND browser_test_environment "OVERLAYTRANS_SERVER_HELPER=$<TARGET_FILE:subtitle_server_helper>")
+        endif()
+        add_test(NAME browser.extension COMMAND ${CMAKE_COMMAND} -E env
+            ${browser_test_environment}
+            "${OVERLAYTRANS_NODE_EXECUTABLE}" --test
+            "${PROJECT_SOURCE_DIR}/tests/network/extension/SubtitleClientTests.mjs"
+            "${PROJECT_SOURCE_DIR}/tests/subtitle/extension/OverlayTests.cjs"
+            "${PROJECT_SOURCE_DIR}/tests/command/extension/BackgroundTests.mjs")
+    endif()
+    if(OVERLAYTRANS_ENABLE_SERVER)
         find_package(Python3 COMPONENTS Interpreter QUIET)
         if(Python3_FOUND)
-            add_executable(subtitle_server_helper tests/network/SubtitleServerHelper.cpp)
-            target_link_libraries(subtitle_server_helper PRIVATE overlaytrans_network)
             add_test(NAME network.subtitle_server COMMAND "${Python3_EXECUTABLE}"
                 "${PROJECT_SOURCE_DIR}/tests/network/SubtitleServerTests.py" $<TARGET_FILE:subtitle_server_helper>)
             set_tests_properties(network.subtitle_server PROPERTIES TIMEOUT 30)
