@@ -57,9 +57,14 @@ test("reads a cue from the native authenticated server", {
     assert.equal(result.source, 'quote: "\\\n\t\x01');
     assert.equal(result.translation, "translation");
     assert.equal(result.duration_ms, 3000);
+    const wrongToken = (match[2][0] === "0" ? "1" : "0") + match[2].slice(1);
+    await assert.rejects(fetchSubtitle(Number(match[1]), wrongToken), /토큰/);
+    child.kill();
+    await once(child, "exit", { signal: AbortSignal.timeout(5000) });
+    await assert.rejects(fetchSubtitle(Number(match[1]), match[2]), /연결/);
   } finally {
     lines.close();
-    if (child.exitCode === null) {
+    if (child.exitCode === null && child.signalCode === null) {
       child.kill();
       await once(child, "exit", { signal: AbortSignal.timeout(5000) });
     }

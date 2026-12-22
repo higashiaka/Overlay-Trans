@@ -1,5 +1,8 @@
 # 문서
 
+- [파일 기반 자막 브라우저 검증·수동 절차](file-subtitle-browser-validation.md)
+- [파일 자막 수정의 dev 대상 PR 초안](file-subtitle-browser-pr.md)
+
 - [2.0.0 출시 범위와 단계별 완료 조건](release-2.0.0.md)
 - [2.0.0 검증 결과와 미검증 항목](release-2.0.0-validation.md)
 - [원격 이슈 #77~#80 정리안](release-2.0.0-issues.md)

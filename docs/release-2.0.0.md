@@ -52,6 +52,8 @@ CPU가 목표를 만족하면 GPU는 선택 사항으로 둔다. 미달하면 �
 
 ## 관련 기록
 
+- [최신 dev 기반 파일 자막 브라우저 검증·지원 범위·미검증 항목](file-subtitle-browser-validation.md)
+
 - [이번 검증 결과와 재실행 방법](release-2.0.0-validation.md)
 - [이슈 #77~#80 정리안](release-2.0.0-issues.md)
 - [dev 대상 PR 초안](release-2.0.0-pr.md)
