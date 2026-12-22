@@ -47,7 +47,7 @@ ctest --test-dir out/rewrite -C Release --output-on-failure
 
 언어는 `ja`, `ko`, `en` 같은 Whisper 언어 코드 또는 `auto`다. `.en` 모델은 영어만 인식하며 `en` 또는 `auto`만 허용한다. 출력은 UTF-8 원문이며 라이브러리 진단은 stderr로 나온다. 정상 인식은 종료 코드 0, 파일·모델·인식 오류는 1, 명령 사용 오류는 2다. 무음의 빈 결과는 오류로 간주하지 않는다. 모델은 명령 실행마다 한 번 로드한다. 현재 GPU, 스트리밍, 번역은 지원하지 않는다.
 
-외부 의존성 없이 WAV 기능만 빌드하려면 별도 빌드 디렉터리에 `-DOVERLAYTRANS_ENABLE_SPEECH=OFF -DOVERLAYTRANS_ENABLE_TRANSLATION=OFF`를 지정한다.
+외부 의존성 없이 WAV·SRT 기능만 빌드하려면 별도 빌드 디렉터리에 `-DOVERLAYTRANS_ENABLE_SPEECH=OFF -DOVERLAYTRANS_ENABLE_TRANSLATION=OFF -DOVERLAYTRANS_ENABLE_SERVER=OFF`를 지정한다.
 
 실제 모델을 사용하는 선택적 CTest는 다음과 같이 활성화한다. 영어 인식 가능한 모델과 upstream의 JFK 샘플을 사용하며 `fellow Americans`가 출력되는지 검사한다.
 
@@ -83,6 +83,26 @@ WAV 읽기 → 실제 인식 → 실제 번역 → UTF-8 SRT 저장을 한 명�
 
 두 실제 모델 테스트 옵션을 모두 지정하고 Python 3가 있으면 `subtitle.pipeline_smoke`가 함께 등록된다. upstream JFK 앞 3초를 사용해 녹음 길이, 원문·한국어 번역문, 실제 SRT 파일과 실패 시 기존 출력 보존을 검증한다. tiny.en은 이 구간에서 `And so am I fellow Americans.`로 오인식했고 소형 번역 모델도 내용을 축약했다. 연결 성공을 정확도 검증으로 해석하지 않는다. 전체 JFK 녹음은 검증용 Qwen 0.5B가 출력 토큰 상한에 도달하여 오류로 종료됐다.
 
+## 로컬 자막 전달
+
+Windows 기본 빌드는 독립적으로 내려받은 cpp-httplib v0.70.0 헤더를 해시로 검증해 사용한다. 시스템 라이브러리는 Winsock과 토큰 생성용 BCrypt만 추가한다. `-DOVERLAYTRANS_ENABLE_SERVER=OFF`로 끌 수 있다.
+
+```powershell
+./out/rewrite/Release/overlaytrans.exe serve path/to/whisper.bin path/to/translation.gguf path/to/input.wav en Korean 8765
+```
+
+인식·번역에 성공하면 `127.0.0.1`에 서버를 열고 `port=8765 token=...`을 출력한다. 0번 포트를 지정하면 빈 포트를 고른다. 종료는 Ctrl+C다. 토큰은 실행마다 새로 만들며 파일에 저장하지 않는다.
+
+`GET /v1/subtitle`에 `Authorization: Bearer TOKEN`을 보내면 다음 필드의 UTF-8 JSON을 반환한다.
+
+```json
+{"version":1,"source":"original text","translation":"translated text","duration_ms":3000}
+```
+
+토큰 누락·불일치는 401, `Host`가 실제 `127.0.0.1:PORT`와 다르면 403이다. 응답은 캐시하지 않고 웹페이지에 CORS 접근을 열지 않는다. 서버는 한 녹음의 완성된 자막 하나만 제공한다. 오디오 업로드·스트리밍·여러 세션은 아직 없다. Python 3가 있으면 인증, Host, JSON 이스케이프를 검증하는 독립 네트워크 테스트가 등록된다.
+
+2026-12-08 Windows x64에서 실제 모델로 앞 3초 WAV를 처리한 뒤 발급된 토큰으로 자막 JSON을 받는 경로를 확인했다. 검증용 서버 프로세스는 테스트 종료 시 닫았다.
+
 ## 브랜치 단위
 
-각 단계는 앞선 기능 브랜치의 커밋 위에서 별도 브랜치로 진행한다. 각 브랜치를 검증·커밋·푸시하고 PR의 대상은 모두 `dev`로 둔다. WAV 입력 → 음성 인식 → 번역 제공자 → 자막 통신 → 확장 표시 순서로 일반 merge한다. `main`과 기존 태그는 유지한다.
+각 단계는 앞선 기능 브랜치의 커밋 위에서 별도 브랜치로 진행한다. 각 브랜치를 검증·커밋·푸시하고 PR의 대상은 모두 `dev`로 둔다. WAV 입력 → 음성 인식 → 번역 제공자 → SRT 생성 → 자막 통신 → 확장 표시 순서로 일반 merge한다. `main`과 기존 태그는 유지한다.
