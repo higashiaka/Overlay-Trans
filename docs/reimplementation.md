@@ -18,7 +18,7 @@
 
 1. **현재 구현:** 16kHz 모노 PCM16 WAV(최대 30초)를 정규화된 float 샘플로 읽는 명령. 잘린 파일, 지원하지 않는 형식, RIFF 경계 및 입력 상한을 검사한다. 자동 테스트는 메모리에서 데이터를 만들어 로컬 녹음에 의존하지 않는다.
 2. **현재 구현 — 음성 인식:** `speech/`에 수정하지 않은 upstream whisper.cpp v1.8.2를 SHA256 검증 다운로드로 독립 연결했다. 지정한 모델로 최대 30초 WAV를 CPU 인식한다. 기존 AlignAtt 수정은 가져오지 않는다.
-3. **번역:** `translation/`에 제공자 하나를 연결한다. 우선 기존 로컬 모델 경로의 llama.cpp·GGUF 적용을 검증한다. 실제 번역 전후 출력이 확인될 때 다음 단계로 간다. 가짜 결과를 번역 성공으로 처리하지 않는다.
+3. **현재 구현 — 번역:** `translation/`에 upstream llama.cpp b6666을 독립 연결했다. GGUF instruction 모델의 채팅 템플릿을 사용해 CPU에서 단일 요청을 번역한다. Whisper와 ggml 0.9.4를 공유하며 기존 소스나 하위 모듈을 참조하지 않는다.
 4. **자막 전달·표시:** `subtitle/`에 원문·번역문을 두고 `network/`의 루프백 전용 인증 통신을 통해 새 JavaScript 확장에 전달한다. 웹페이지 표시까지 실제로 확인한다. HTTP/JSON 의존성은 독립적으로 선택·고정한다.
 5. **실시간 입력:** 파일 경로 검증 후 `audio/`에 탭 PCM 입력과 세션 수명을, `speech/`에 구간 처리를 추가한다. 이후 Windows 루프백을 연결한다.
 
@@ -47,7 +47,7 @@ ctest --test-dir out/rewrite -C Release --output-on-failure
 
 언어는 `ja`, `ko`, `en` 같은 Whisper 언어 코드 또는 `auto`다. `.en` 모델은 영어만 인식하며 `en` 또는 `auto`만 허용한다. 출력은 UTF-8 원문이며 라이브러리 진단은 stderr로 나온다. 정상 인식은 종료 코드 0, 파일·모델·인식 오류는 1, 명령 사용 오류는 2다. 무음의 빈 결과는 오류로 간주하지 않는다. 모델은 명령 실행마다 한 번 로드한다. 현재 GPU, 스트리밍, 번역은 지원하지 않는다.
 
-외부 의존성 없이 WAV 기능만 빌드하려면 별도 빌드 디렉터리에 `-DOVERLAYTRANS_ENABLE_SPEECH=OFF`를 지정한다.
+외부 의존성 없이 WAV 기능만 빌드하려면 별도 빌드 디렉터리에 `-DOVERLAYTRANS_ENABLE_SPEECH=OFF -DOVERLAYTRANS_ENABLE_TRANSLATION=OFF`를 지정한다.
 
 실제 모델을 사용하는 선택적 CTest는 다음과 같이 활성화한다. 영어 인식 가능한 모델과 upstream의 JFK 샘플을 사용하며 `fellow Americans`가 출력되는지 검사한다.
 
@@ -58,6 +58,20 @@ ctest --test-dir out/rewrite -C Release --output-on-failure
 ```
 
 2026-12-08 Windows x64 Release 검증: 입력 검증 테스트와 실제 JFK 인식을 통과했다. 검증 모델은 [ggml-tiny.en-q5_1.bin](https://huggingface.co/ggerganov/whisper.cpp/blob/main/ggml-tiny.en-q5_1.bin), SHA256 `c77c5766f1cef09b6b7d47f21b546cbddd4157886b3b5d6d4f709e91e66c7c2b`다. 이는 영어 연결 검증이며 일본어 방송 정확도나 실시간 성능 검증은 아니다.
+
+## 로컬 번역
+
+번역 빌드는 [upstream llama.cpp b6666](https://github.com/ggml-org/llama.cpp/tree/b6666)을 SHA256 검증 다운로드하여 정적으로 연결한다. 별도 네트워크 제공자나 API 키는 사용하지 않는다. 실행에는 채팅 템플릿을 포함한 instruction GGUF 모델을 직접 지정한다. 모델 가중치는 Git에 포함하지 않는다.
+
+```powershell
+./out/rewrite/Release/overlaytrans.exe translate path/to/model.gguf path/to/utf8-text.txt Korean
+```
+
+입력 파일은 UTF-8, 최대 4096바이트이며 대상 언어는 `Korean`, `Japanese`, `English` 같은 영문 이름이다. 모델은 요청마다 한 번 로드하고 대화 기록은 유지하지 않는다. 컨텍스트는 2048토큰, 생성 상한은 256토큰이며 상한에 도달하면 부분 번역을 반환하지 않고 실패한다. 빈 입력·빈 출력·지원하지 않는 채팅 템플릿·모델 로딩 실패도 오류로 처리한다. 모델이 내놓는 번역의 정확도는 별도 평가가 필요하다.
+
+선택적 실제 번역 테스트는 `-DOVERLAYTRANS_TEST_TRANSLATION_MODEL=C:/absolute/path/to/instruction.gguf`로 켠다. `Hello.`의 한국어 번역에 `안녕`이 포함되는지 검사하는 연결 확인용 테스트다. 일반 CTest는 모델 다운로드 없이 입력 검증을 실행한다.
+
+2026-12-08 Windows x64 Release에서 [Qwen2.5-0.5B-Instruct Q4_K_M](https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF)으로 실제 한국어 번역 테스트를 통과했다. 검증 파일 SHA256은 `74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db`이며 공식 저장소의 LFS 해시와 대조했다. 이 소형 모델은 연결 검증용이며 방송 번역 품질을 보장하는 기본 모델로 지정하지 않는다. Whisper와 함께 활성화한 빌드 및 번역만 활성화한 빌드도 검증했다.
 
 ## 브랜치 단위
 
