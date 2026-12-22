@@ -73,6 +73,16 @@ ctest --test-dir out/rewrite -C Release --output-on-failure
 
 2026-12-08 Windows x64 Release에서 [Qwen2.5-0.5B-Instruct Q4_K_M](https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF)으로 실제 한국어 번역 테스트를 통과했다. 검증 파일 SHA256은 `74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db`이며 공식 저장소의 LFS 해시와 대조했다. 이 소형 모델은 연결 검증용이며 방송 번역 품질을 보장하는 기본 모델로 지정하지 않는다. Whisper와 함께 활성화한 빌드 및 번역만 활성화한 빌드도 검증했다.
 
+## 이중 언어 자막 파일
+
+```powershell
+./out/rewrite/Release/overlaytrans.exe subtitle path/to/whisper.bin path/to/translation.gguf path/to/input.wav en Korean path/to/output.srt
+```
+
+WAV 읽기 → 실제 인식 → 실제 번역 → UTF-8 SRT 저장을 한 명령으로 실행한다. 전체 녹음을 0초부터 녹음 길이까지의 단일 큐로 만들고 원문·번역문을 각각 한 줄로 기록한다. 문장별 시간 정렬이나 실시간 자막은 아직 구현하지 않았다. 모델 처리에 성공한 뒤에만 출력 파일을 열며, 지정한 기존 파일은 덮어쓴다. 음성 인식 결과가 비어 있거나 번역이 실패하면 출력하지 않는다.
+
+두 실제 모델 테스트 옵션을 모두 지정하고 Python 3가 있으면 `subtitle.pipeline_smoke`가 함께 등록된다. upstream JFK 앞 3초를 사용해 녹음 길이, 원문·한국어 번역문, 실제 SRT 파일과 실패 시 기존 출력 보존을 검증한다. tiny.en은 이 구간에서 `And so am I fellow Americans.`로 오인식했고 소형 번역 모델도 내용을 축약했다. 연결 성공을 정확도 검증으로 해석하지 않는다. 전체 JFK 녹음은 검증용 Qwen 0.5B가 출력 토큰 상한에 도달하여 오류로 종료됐다.
+
 ## 브랜치 단위
 
 각 단계는 앞선 기능 브랜치의 커밋 위에서 별도 브랜치로 진행한다. 각 브랜치를 검증·커밋·푸시하고 PR의 대상은 모두 `dev`로 둔다. WAV 입력 → 음성 인식 → 번역 제공자 → 자막 통신 → 확장 표시 순서로 일반 merge한다. `main`과 기존 태그는 유지한다.
