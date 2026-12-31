@@ -1,14 +1,16 @@
 # Overlay-Trans 실시간 자막 측정 보고서
 
+2026-12-29에 확장 0.4.0으로 측정한 기록이다. 사용 방법은 현재 버전에 맞게 갱신했다. 0.5.4의 지연은 같은 조건으로 다시 측정하지 않았다.
+
 ## 사용 권장값
 
-웨일에서 등록된 `out/studio/extension`을 다시 로드하고 팝업에서 v0.4.0을 확인한다. 실행 폴더는 `out/OverlayTrans-Cloud`다. 프로젝트 루트에서 실행한다.
+웨일에서 등록된 `out/studio/extension`을 다시 로드하고 확장 관리 화면에서 0.5.4를 확인한다. 실행 폴더는 `out/OverlayTrans-Cloud`이며 서버도 확장과 같은 버전으로 갱신한다. 프로젝트 루트에서 실행한다.
 
 ```powershell
 .\out\OverlayTrans-Cloud\Start-Live.ps1 -ModelDirectory .\core\models -ReviewWithChat
 ```
 
-키는 실행 창에서 입력한다. 구독 보정은 계정 확인 및 YES 동의 후 사용한다. 자동 연결이 꺼져 있으면 로컬 연결 코드를 팝업에 입력한다. 코드를 타인에게 공유하지 않는다. 방송을 바꿀 때는 현재 세션을 중지하고 새 탭에서 시작한다.
+API 키는 확장의 **외부 API · ChatGPT 연결**에서 등록한다. 구독 보정은 계정 확인 및 YES 동의 후 사용한다. 자동 연결이 꺼져 있으면 로컬 연결 코드를 팝업에 입력한다. 코드를 타인에게 공유하지 않는다. 방송을 바꿀 때는 현재 세션을 중지하고 새 탭에서 시작한다.
 
 - 일본어 방송의 저지연 시험은 Kotoba v2 Q5, Vulkan 0, 동적 문맥 켜기, 중간 인식 끄기, 400ms 무음, 최대 8초, 초안 표시 후 보정을 권장한다. 동적 문맥은 기본으로 꺼져 있다. 빠른 구어와 배경 음악에서 오인식이 늘면 해제한다.
 - 동적 문맥을 쓰지 않고 속도를 우선하면 Small, 이번 평가에서 정확도를 우선하면 Large v3 Turbo Q5가 적합하다. 발화가 길어도 즉시 원문을 보고 싶으면 중간 인식을 2.5초로 켠다.
@@ -71,6 +73,8 @@ CPU는 반복 구간의 프로세스 CPU 시간을 논리 프로세서 24개로 
 
 ## 빌드 및 회귀 검사
 
+2026-12-31 확장 0.5.4 기준으로 CTest 19개와 별도 자동 시작 테스트를 통과했다. `browser.chat_platforms`는 테스트 코드를 고친 뒤 통과했다. 아래는 0.4.0 당시 기록이다.
+
 Release 빌드 후 CTest 16개가 모두 통과했다. 로컬 서버를 사용한 WinHTTP 시간 초과, 429 및 재요청 억제, 모의 OAuth 갱신, DPAPI, 로그 비식별화, 문맥 순서와 만료, 단어장 검증, 적체와 재시작, 32초 연속 음성, 설정 복원, 실제 Chromium 캡처와 Vulkan 추론을 포함한다. WinHTTP의 수신 시간 제한은 운영체제의 타이머 단위에 따라 늦게 발동할 수 있다. 브리지에는 별도의 AbortSignal을 적용한다.
 
 설치 후 실행 파일, 브리지 두 파일, 웨일 등록 확장과 배포 확장의 코드 및 리소스 15개 해시가 일치했다. 두 review.json은 덮어쓰지 않았다. 배포 실행 파일과 웨일 등록 폴더를 별도 Chromium 프로필에서 열고 Kotoba 원문 자막이 영상 안에 나타나는 것을 확인했다. 기본 설정에서 재생 시작부터 첫 표시까지 6501ms였다. 이 측정은 발화 종료 지연과 다르다. 실제 웨일에서 이미 로드한 확장은 다시 로드해야 한다.
@@ -91,7 +95,7 @@ python tests/speech/Fleurs.py out/studio/cloud/overlaytrans.exe $m --ffmpeg buil
 
 동적 비교 후에는 해당 PowerShell 창을 닫거나 OVERLAYTRANS_AUDIO_MARGIN_MS를 0으로 돌린다. 로컬 측정 산출물은 out/opt-ja와 out/opt-util에 있고 모델과 평가 음원은 배포하지 않는다.
 
-## 이번 작업에서 변경한 파일
+## 0.4.0 작업에서 변경한 파일
 
 - 루트 및 문서 — CMakeLists.txt, docs/live.md, docs/live-performance.md
 - src/overlaytrans/audio — SpeechBuffer.cpp, SpeechBuffer.h

@@ -1,4 +1,4 @@
-# 최소 동작 경로
+# 빌드와 파일 입력
 
 ## 확인한 기존 동작
 
@@ -6,27 +6,27 @@
 
 - 확장 Manifest V3의 tabCapture와 viewer AudioWorklet이 탭 소리를 수집한다.
 - 앱은 브라우저의 16kHz 모노 PCM을 로컬 HTTP의 오디오 세션 API로 받는다. Windows 루프백과 파일 입력도 있다.
-- 음성 구간 처리 후 whisper.cpp가 인식하고, llama.cpp 로컬 모델이나 DeepL·OmniRoute·CLI 제공자가 번역한다.
+- 음성 구간 처리 후 whisper.cpp가 인식하고, DeepL·OmniRoute·CLI 제공자가 번역한다.
 - 확장은 인증 토큰으로 `/v1/subtitles`를 조회하여 영상 위에 자막을 표시한다.
 - 이전 CMake는 C++20, MSVC, Windows SDK, CPU 및 선택적 Vulkan/OpenCL 백엔드를 사용했다.
-- miniaudio는 캡처, cpp-httplib/JSON은 통신, sherpa-onnx는 화자 임베딩에 사용됐다. HTTP/JSON을 llama.cpp 내부 사본에서 가져오는 결합도 있었다.
-- 기존 자료의 모델 예시는 Whisper large-v3-turbo 양자화 모델, Silero VAD, Gemma 3 1B다. 모델 선택과 성능 검증을 새 구현 완료로 간주하지 않는다.
+- miniaudio는 캡처, cpp-httplib/JSON은 통신, sherpa-onnx는 화자 임베딩에 사용됐다.
+- 기존 자료의 모델 예시는 Whisper large-v3-turbo 양자화 모델과 Silero VAD다. 모델 선택과 성능 검증을 새 구현 완료로 간주하지 않는다.
 
 ## 구현 순서와 완료 기준
 
 첫 경로는 짧은 녹음 파일 → 원문 → 번역문 → 확장 자막이다. C++ Windows 앱, JavaScript 확장, CMake를 유지한다. 기능 폴더에 구현과 인터페이스를 함께 두고 필요가 생길 때만 추상화를 추가한다.
 
 1. **현재 구현:** 16kHz 모노 PCM16 WAV(최대 30초)를 정규화된 float 샘플로 읽는 명령. 잘린 파일, 지원하지 않는 형식, RIFF 경계 및 입력 상한을 검사한다. 자동 테스트는 메모리에서 데이터를 만들어 로컬 녹음에 의존하지 않는다.
-2. **현재 구현 — 음성 인식:** `speech/`에 수정하지 않은 upstream whisper.cpp v1.8.2를 SHA256 검증 다운로드로 독립 연결했다. 지정한 모델로 최대 30초 WAV를 인식하고 선택적으로 Vulkan을 사용한다. 기존 AlignAtt 수정은 가져오지 않는다.
-3. **번역** — DeepL 초안과 외부 LLM 보정을 지원한다. [실시간 설정](live.md)을 참고한다.
-4. **현재 구현 — 자막 전달·표시:** `subtitle/`에 원문·번역문과 SRT 출력을 두고 `network/`의 루프백 전용 인증 통신으로 새 JavaScript 확장에 전달한다. 서버·클라이언트 연결 및 DOM 렌더링은 자동 검증했다. 확장 설치 후 실제 화면 검증은 남아 있다.
-5. **실시간 입력:** 탭 PCM 입력, RMS 기반 구간 분리, 세션 수명 관리와 인식·번역 분리를 구현했다. 이후 Windows 루프백을 연결한다.
+2. **현재 구현 — 음성 인식:** `speech/`에 수정하지 않은 upstream whisper.cpp v1.8.2를 SHA256 검증 다운로드로 독립 연결했다. 지정한 모델로 최대 30초 WAV를 인식하고 선택적으로 Vulkan을 사용한다. AlignAtt는 이전 코드를 가져오지 않고 새로 구현했으며 실험 옵션으로 제공한다.
+3. **현재 구현 — 번역:** DeepL 단독, LLM 단독, DeepL 초안 + LLM 보정을 지원한다. 외부 API로 자막 지연을 줄이고 번역 품질을 높이는 방향으로 개발한다. [실시간 설정](live.md)을 참고한다.
+4. **현재 구현 — 자막 전달·표시:** `subtitle/`에 원문·번역문과 SRT 출력을 두고 `network/`의 루프백 전용 인증 통신으로 새 JavaScript 확장에 전달한다. 실제 Chromium에서 확장 설치부터 자막 표시까지 자동 테스트로 확인했다.
+5. **현재 구현 — 실시간 입력:** 탭 PCM 입력, 발화 구간 분리, 세션 수명 관리, 인식·초안·보정 분리를 구현했다.
 
-화자 구분, 재생 지연, GPU 최적화, 트레이, 설치·배포는 첫 경로에 포함하지 않는다. sherpa-onnx와 기존 자동 배포 설정은 연결하지 않는다.
+Vulkan 인식, 지연 재생 시청 창, CMake 설치 구성도 구현했다. 화자 구분, Windows 루프백 입력, 트레이는 포함하지 않는다. sherpa-onnx와 기존 자동 배포 설정은 연결하지 않는다.
 
 ## 현재 빌드와 실행
 
-Visual Studio 2022 C++ Build Tools와 CMake 3.21 이상이 필요하다. 기존 `build/` 캐시는 사용하지 않는다.
+Visual Studio 2022 C++ Build Tools와 CMake 3.21 이상이 필요하다. 기존 `build/` 캐시는 사용하지 않는다. 저장소 경로에 한글이 있어 CMake가 비정상 종료하면 [ASCII 경로 정션](release-2.0.0-validation.md#검증된-빌드테스트-재실행-방법)에서 실행한다.
 
 ```powershell
 cmake -S . -B out/rewrite -G "Visual Studio 17 2022" -A x64
@@ -70,7 +70,7 @@ Windows 기본 빌드에서 `'@deepl'` 또는 `'@openai'`를 지정할 수 있�
 | `'@deepl'` | `DEEPL_API_KEY` | `KO`, `JA`, `EN-US` |
 | `'@openai'` | `OPENAI_API_KEY` | `Korean`, `Japanese`, `English` |
 
-DeepL은 `:fx` 키에 Free 엔드포인트를 사용한다. OpenAI는 Responses API의 `gpt-5.4-mini`를 기본으로 사용하며 `OPENAI_TRANSLATION_MODEL`로 모델을 지정할 수 있다. 음성 인식과 오디오 처리는 로컬에서 이루어지고, 인식한 텍스트만 선택한 제공자에 전송된다. 실시간 모드에서 외부 API는 확정 발화만 번역한다. 요청은 사용 중인 API 계정의 할당량과 과금에 반영된다. 요청이 실패하면 서버 콘솔에 오류가 표시된다.
+DeepL은 `:fx` 키에 Free 엔드포인트를 사용한다. OpenAI는 Responses API의 `gpt-5.4-mini`를 기본으로 사용하며 `OPENAI_TRANSLATION_MODEL`로 모델을 지정할 수 있다. 음성 인식과 오디오 처리는 로컬에서 이루어지고, 인식한 텍스트만 선택한 제공자에 전송된다. 실시간 모드는 확정 발화만 번역한다. 확장에서 AlignAtt와 먼저 번역 옵션을 함께 켠 경우에만 발화 중 한 번 먼저 요청할 수 있다. 요청은 사용 중인 API 계정의 할당량과 과금에 반영된다. 요청이 실패하면 서버 콘솔에 오류가 표시된다.
 
 ## Vulkan에서 Whisper 실행
 
@@ -95,9 +95,14 @@ Ninja 단일 구성 빌드에서는 실행 파일이 `out/gpu-api/overlaytrans.e
 
 WAV 읽기 → 실제 인식 → 실제 번역 → UTF-8 SRT 저장을 한 명령으로 실행한다. 전체 녹음을 0초부터 녹음 길이까지의 단일 큐로 만들고 원문·번역문을 각각 한 줄로 기록한다. 파일 명령은 문장별 시간 정렬을 제공하지 않는다. 실시간 자막은 아래 live 명령을 사용한다. 모델 처리에 성공한 뒤에만 출력 파일을 열며, 지정한 기존 파일은 덮어쓴다. 음성 인식 결과가 비어 있거나 번역이 실패하면 출력하지 않는다.
 
-두 실제 모델 테스트 옵션을 모두 지정하고 Python 3가 있으면 `subtitle.pipeline_smoke`가 함께 등록된다. upstream JFK 앞 3초를 사용해 녹음 길이, 원문·한국어 번역문, 실제 SRT 파일과 실패 시 기존 출력 보존을 검증한다. tiny.en은 이 구간에서 `And so am I fellow Americans.`로 오인식했고 소형 번역 모델도 내용을 축약했다. 연결 성공을 정확도 검증으로 해석하지 않는다. 전체 JFK 녹음은 검증용 Qwen 0.5B가 출력 토큰 상한에 도달하여 오류로 종료됐다.
+실제 API를 사용하는 확인은 CTest에 등록하지 않는다. 필요할 때 직접 실행하며 과금될 수 있다. 녹음 앞 3초의 SRT 형식과 한국어 출력을 확인한다. 번역 정확도를 검증하지는 않는다.
 
-## 로컬 자막 전달
+```powershell
+$env:DEEPL_API_KEY = '<본인 키>'
+python tests/subtitle/PipelineSmoke.py ./out/rewrite/Release/overlaytrans.exe path/to/whisper.bin '@deepl' path/to/english-16khz-mono.wav
+```
+
+## 확장에 자막 전달
 
 Windows 기본 빌드는 독립적으로 내려받은 cpp-httplib v0.70.0 헤더를 해시로 검증해 사용한다. 시스템 라이브러리는 Winsock과 토큰 생성용 BCrypt만 추가한다. `-DOVERLAYTRANS_ENABLE_SERVER=OFF`로 끌 수 있다.
 
@@ -125,9 +130,9 @@ CMake 빌드는 빌드 디렉터리 아래 `extension/`에 압축 해제 확장�
 ./out/rewrite/Release/overlaytrans.exe live path/to/whisper.bin '@deepl' ja Korean 8765
 ```
 
-Ninja 단일 구성 빌드에서는 실행 파일이 `out/rewrite/overlaytrans.exe`에 있다. 두 모델을 로드한 뒤 서버가 포트와 연결 토큰을 출력한다. 영상이 재생되는 탭에서 확장 팝업에 두 값을 입력하고 **실시간 시작**을 누른다. 팝업을 닫아도 자막을 표시하며, **중지**를 누르거나 탭을 새로고침·닫으면 캡처가 끝난다. `serve` 명령을 사용한 경우 팝업의 **녹음 자막 표시**를 누른다.
+Ninja 단일 구성 빌드에서는 실행 파일이 `out/rewrite/overlaytrans.exe`에 있다. Whisper 모델을 로드한 뒤 서버가 `port=… token=…` 한 줄을 출력한다. 영상이 재생되는 탭에서 확장 팝업의 **앱 연결**에 이 줄을 붙여 넣어 연결하고 **실시간 시작**을 누른다. 팝업을 닫아도 자막을 표시하며, **중지**를 누르거나 탭을 새로고침·닫으면 캡처가 끝난다. `serve` 명령을 사용한 경우 **단일 자막 테스트 → 연결 코드로 표시**를 누른다.
 
-확장은 현재 탭의 재생음을 복원하면서 16 kHz 모노 PCM을 100ms 프레임으로 루프백 서버에 연속 전송한다. 서버는 Whisper 모델과 선택한 로컬 번역 모델을 메모리에 유지하고, 오디오 수신과 별도로 음성 인식·번역을 실행한다. 약 0.5초간 무음이 이어지면 확정 자막을 만든다. 로컬 번역에서는 발화가 이어지는 동안에도 중간 자막을 갱신한다. 입력 길이의 상한은 한 발화당 25초다. 지연은 발화 속도와 CPU·모델 속도에 따라 달라지며, 음성 인식과 번역은 별도 작업 스레드에서 실행한다. 확정 발화는 전송 대기까지 최대 8개를 순서대로 처리한다. [처리 지연과 누락 정책 및 측정 방법](phase1.md)을 참고한다. 탭은 한 번에 하나만 캡처할 수 있다.
+확장은 현재 탭의 재생음을 복원하면서 16 kHz 모노 PCM을 100ms 프레임으로 루프백 서버에 연속 전송한다. 서버는 Whisper 모델을 메모리에 유지하고, 오디오 수신과 별도로 음성 인식·번역을 실행한다. 서버 기본값은 무음 0.5초와 최대 25초이고, 확장에서 연결하면 무음 0.4초와 최대 8초를 기본으로 사용한다. 지연은 발화 길이, 인식 속도, 번역 서비스 응답 시간에 따라 달라진다. 인식, 초안, 보정은 별도 작업 스레드에서 실행하며 확정 발화는 초안 처리까지 최대 8개로 제한한다. [처리 지연과 누락 정책 및 측정 방법](phase1.md)을 참고한다. 탭은 한 번에 하나만 캡처할 수 있다.
 
 `GET /v1/live`로 연결을 확인하고, `POST /v1/live/start`로 세션을 연다. 이후 `X-Overlay-Session`을 포함한 `POST /v1/live`로 3,200바이트의 little-endian signed PCM16을 보낸다. 자막이 있으면 녹음 경로와 같은 JSON을 반환하고, 처리 중에는 204를 반환한다. `DELETE /v1/live`로 세션을 끝낸다. 모든 요청에는 기존 포트·Host 검사와 연결 토큰 인증이 적용된다.
 
