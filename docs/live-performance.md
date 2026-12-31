@@ -37,6 +37,15 @@ API 키는 확장의 **외부 API · ChatGPT 연결**에서 등록한다. 구독
 - Twitch에서 무음 300ms는 400ms보다 종료 감지가 약 100ms 빠르고 발화는 93개에서 97개로 늘었다. 정답이 없어 정확도는 비교하지 못했으므로 기본 400ms를 유지한다.
 - AlignAtt와 조기 DeepL은 Kotoba, 변경 전 발화 분리, 고정된 모의 번역 지연으로 92초 음성 하나에서만 비교했다. 초안 P50/P95는 동적 712/2092ms, AlignAtt 605/1396ms, 조기 번역 605/1196ms였고 DeepL 문자 수는 462, 528, 528자였다. 조기 번역은 한 번만 실행되어 기본값을 바꿀 근거가 부족하다.
 
+### 1시간 연속 실행
+
+2026-12-31에 Large v3 Turbo Q5, 전체 문맥, RX 6600으로 위 영상을 5회 이어서 61분 동안 실시간 입력했다. 반복 사이에는 세션을 중지하고 다시 시작했다. 로컬 HTTP와 인식만 포함하며 번역과 브라우저는 포함하지 않는다.
+
+- 발화 795개 중 645개를 전달했고 150개는 인식 결과가 비어 있었다. 드롭, 만료, 처리 실패는 0건이다.
+- 1분마다 61회 기록한 작업 집합은 최대 127MiB, 커밋은 최대 1460MiB였다. 6분 이후 커밋은 1455~1460MiB, 핸들은 245개 안팎으로 늘지 않았다.
+- 대기 중인 확정 발화는 최대 2건이었고 기록 시점의 대기열은 모두 비어 있었다.
+- 발화 종료부터 전달까지 세션별 P50은 1.80~1.88초, P95는 3.50~3.80초, 최대 6.01초였다.
+
 ## 성능 비교
 
 Windows 11 Pro, MSVC C++20, Ninja Release, whisper.cpp 1.8.2, Vulkan 0 AMD Radeon RX 6600. 기존 방송 39개는 사용자 제공 로그 요약이다. 새 측정은 별도의 로컬 재생으로 실제 방송 전후의 동일 조건 비교가 아니다.
@@ -121,6 +130,7 @@ python tests/speech/Fleurs.py out/studio/cloud/overlaytrans.exe $m --ffmpeg buil
 ```powershell
 out/studio/cloud/segment_replay.exe $m 4:0,4:2000 clip.pcm > result.tsv
 python tests/speech/SegmentScore.py captions result.tsv
+python tests/network/LiveBenchmark.py (Resolve-Path out/studio/cloud/overlaytrans.exe) core/models/ggml-large-v3-turbo-q5_0.bin stt clip.wav --repeat 5 --restart --sample 60
 ```
 
 ## 0.4.0 작업에서 변경한 파일
