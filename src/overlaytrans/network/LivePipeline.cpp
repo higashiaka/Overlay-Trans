@@ -558,8 +558,9 @@ struct LivePipeline::Impl {
         if (update.samples.empty()) return;
 
         const auto count = update.samples.size() / audio::SpeechBuffer::frameSamples;
-        const auto first = s.frames - count + update.leadingFrames;
-        const auto end = s.frames - update.trailingFrames;
+        const auto last = s.frames - update.heldFrames;
+        const auto first = last - count + update.leadingFrames;
+        const auto end = last - update.trailingFrames;
         LiveCue cue{{{}, {}, static_cast<std::uint32_t>(count * 100)}, s.segment, ++s.revision,
                     first * 100, end * 100, update.final, 0};
         s.retirePartial(s.audio);
