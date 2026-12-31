@@ -1,6 +1,7 @@
 #include "overlaytrans/network/LivePipeline.h"
 #include "overlaytrans/monitoring/Latency.h"
 #include "overlaytrans/subtitle/Repetition.h"
+#include "overlaytrans/translation/Failure.h"
 
 #include <array>
 #include <future>
@@ -366,6 +367,28 @@ void streamingReview() {
     check(final.final && final.revision > cue.revision && final.text.translation == "complete");
 }
 
+void reviewFailureReasons() {
+    using namespace overlaytrans::translation;
+    int calls = 0;
+    LivePipeline pipeline([](auto) { return "source"; }, [](const auto&) { return "draft"; }, false, 8s,
+        [&](const Request&) -> Refinement {
+            if (++calls == 3) throw std::runtime_error("private");
+            throw ProviderError("usage_limit", "private", calls == 2);
+        });
+    check(pipeline.start("tab", "quality"));
+    for (const std::string reason : {"usage_limit", "usage_limit", "invalid_response"}) {
+        utterance(pipeline, "tab");
+        auto result = poll(pipeline, "tab");
+        const auto warning = result.warning;
+        while (!result.cue) result = poll(pipeline, "tab");
+        check(warning.starts_with("llm_failed") && warning.ends_with(" reason=" + reason));
+        check(result.cue->final && result.cue->text.translation == "draft");
+    }
+    const auto stats = pipeline.metrics("tab").value();
+    check(stats.find(R"("llm_failures":{"invalid_response":1,"usage_limit":2},"llm_paused":1)") != stats.npos);
+    check(stats.find(R"("llm_ms":{"count":2,)") != stats.npos);
+}
+
 void alignedDraft(bool early) {
     using namespace overlaytrans;
     const std::string prefix = "abc123456789\xe3\x80\x82";
@@ -417,6 +440,7 @@ void emptyRecognition() {
 int main() {
     emptyRecognition();
     streamingReview();
+    reviewFailureReasons();
     alignedDraft(true);
     alignedDraft(false);
     policyAndBacklog();

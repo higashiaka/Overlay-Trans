@@ -186,9 +186,24 @@ $env:OVERLAYTRANS_GLOSSARY = 'C:/models/glossary.json'
 | DeepL | api_ms는 초안 요청부터 응답 처리까지 |
 | Context | build_ms는 문맥 구성 시간, history와 chat은 선택한 번역 쌍과 채팅 수 |
 | LLM | api_ms는 보정 요청부터 결과 파싱까지, tokens_in과 tokens_out은 제공자가 반환한 토큰 수 |
+| LLM 실패 | `failed reason=`에 원인을 표시한다. `paused`가 붙으면 휴지기라서 외부로 요청하지 않은 것이다 |
 | Send-preview, Send-final | queue_ms는 결과가 다음 오디오 요청에 실리기까지의 대기 시간. engine은 실제로 전달한 결과의 출처 |
 
 since_end_ms는 마지막 유성 프레임을 서버에서 받은 뒤의 누적 시간이다. since_start_ms는 발화 시작부터 계산한다. 둘 다 브라우저 렌더링 시간은 포함하지 않는다. 초안 전송과 보정은 겹칠 수 있으므로 각 줄의 시간을 합치지 않는다.
+
+### LLM 보정 실패 원인
+
+자막 경고, 단계 로그, 통계의 `llm_failures`가 같은 이름을 사용한다. ChatGPT 구독 연결은 서버 콘솔의 `ChatGPT review failed:` 줄에 HTTP 상태, 오류 코드와 문제가 된 요청 필드 이름을 추가로 남긴다. 서비스의 오류 문장, 자막과 계정 정보는 남기지 않는다.
+
+| 이름 | 의미 |
+|---|---|
+| usage_limit, rate_limit | 사용 한도 초과, 일시적인 요청 제한 |
+| auth, consent, permission | 인증 만료 또는 거부, 번역 전송 미동의, 계정이나 정책상 권한 없음 |
+| model, request | 모델 사용 불가, 서비스가 요청 형식을 거부 |
+| timeout, network, unavailable, busy | 시간 초과, 연결 실패, 서비스 장애, 이전 요청 처리 중 |
+| incomplete, invalid_response, refused | 응답 중단, 응답 형식 오류, 서비스의 번역 거부 |
+
+ChatGPT 구독 한도를 넘으면 기본 5분간 요청을 멈추고 초안을 바로 사용한다. 이후 한 번 요청해 한도가 풀렸는지 확인한다. 자막을 다시 시작하면 즉시 확인한다. 휴지기에 건너뛴 건수는 `llm_paused`이며 `llm_ms` 평균에는 넣지 않는다.
 
 ## 통신과 계측
 

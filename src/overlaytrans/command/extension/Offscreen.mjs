@@ -1,4 +1,4 @@
-import { closeLive, openLive, sendLiveAudio, sendChat, liveMetrics } from "./client.mjs";
+import { closeLive, openLive, sendLiveAudio, sendChat, liveMetrics, warningText } from "./client.mjs";
 
 const viewer = location.pathname.endsWith("/viewer.html") ? await import("./viewer.mjs") : null;
 let active;
@@ -101,11 +101,7 @@ async function upload(session, audio) {
     while (!session.controller.signal.aborted && session.frames.length) {
       const cue = await sendLiveAudio(session.port, session.token, session.remoteId,
         session.frames.shift(), session.controller.signal, fetch, warning => {
-          const range = /range_ms=(\d+)-(\d+)/.exec(warning);
-          const reason = warning.startsWith("stt_failed") ? "음성 인식 실패" :
-            warning.startsWith("deepl_failed") ? "DeepL 번역 실패" :
-            warning.startsWith("llm_failed") ? "외부 LLM 번역 실패" : "자막 지연 또는 누락";
-          lastError = reason + (range ? ` (${range[1]}~${range[2]}ms)` : "");
+          lastError = warningText(warning);
           void publish("live.warning", session);
         }, session.sequence === undefined ? undefined : ++session.sequence);
       if (cue && !session.controller.signal.aborted) {

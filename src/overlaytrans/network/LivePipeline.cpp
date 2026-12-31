@@ -4,6 +4,8 @@
 #include "overlaytrans/monitoring/CaptionLog.h"
 
 #include "overlaytrans/config/Settings.h"
+#include "overlaytrans/translation/Failure.h"
+#include <map>
 #include <sstream>
 #include <charconv>
 #include <array>
@@ -41,7 +43,8 @@ struct Stats {
     std::uint64_t draftLoops{}, reviewLoops{};
     std::uint64_t kept{}, stale{}, finalized{}, depth{};
     std::uint64_t skipped{}, refined{}, drafts{}, received{}, selected{}, peakLlm{};
-    std::uint64_t inputTokens{}, outputTokens{}, fallbacks{}, characters{};
+    std::uint64_t inputTokens{}, outputTokens{}, fallbacks{}, characters{}, llmPaused{};
+    std::map<std::string, std::uint64_t> llmFailures;
     Latency sttWait, stt, rtf, translationWait, translation, dispatchWait, fromStart, fromEnd;
     std::uint64_t dropped{}, expired{}, failed{}, merged{}, delivered{}, peak{};
     std::string json(const std::string& queues) const {
@@ -49,7 +52,11 @@ struct Stats {
         const auto rate = [](auto success, auto total) {
             return std::to_string(total ? static_cast<double>(success) / total : 0.);
         };
-        return "{\"early_drafts\":" + std::to_string(earlyDrafts) + ",\"draft_loops\":" + std::to_string(draftLoops) +
+        std::string failures;
+        for (const auto& [reason, count] : llmFailures)
+            failures += (failures.empty() ? "\"" : ",\"") + reason + "\":" + std::to_string(count);
+        return "{\"llm_failures\":{" + failures + "},\"llm_paused\":" + std::to_string(llmPaused) +
+            ",\"early_drafts\":" + std::to_string(earlyDrafts) + ",\"draft_loops\":" + std::to_string(draftLoops) +
             ",\"empty_stt_finals\":" + std::to_string(emptyFinals) +
             ",\"review_loops\":" + std::to_string(reviewLoops) + ",\"finalized\":" + std::to_string(finalized) +
             ",\"stale\":" + std::to_string(stale) + ",\"peak_ready\":" + std::to_string(depth) +
@@ -116,9 +123,10 @@ struct Session {
     std::optional<FrameResult> lastResponse;
     Clock::time_point sent;
 
-    void report(const LiveCue& cue, const char* reason) {
+    void report(const LiveCue& cue, const char* reason, const std::string& cause = {}) {
         warning = std::string(reason) + " segment=" + std::to_string(cue.segment) +
             " range_ms=" + std::to_string(cue.startMs) + "-" + std::to_string(cue.endMs);
+        if (!cause.empty()) warning += " reason=" + cause;
         std::cerr << "Live: " << warning << '\n';
     }
 
@@ -304,9 +312,14 @@ struct LivePipeline::Impl {
 
             const auto llmStart = Clock::now();
             translation::Refinement result;
+            std::string cause = "invalid_response";
+            bool paused = false;
             try {
                 result = engines->refine(input);
                 if (result.text.size() > 8192) result.text.clear();
+            } catch (const translation::ProviderError& error) {
+                cause = error.reason;
+                paused = error.paused;
             } catch (const std::exception&) {
                 // Keep the draft or show the original if both providers failed.
             }
@@ -316,11 +329,12 @@ struct LivePipeline::Impl {
             if (!active || generation != current) continue;
             if (repeated) ++s.stats.reviewLoops;
             if (result.ttftMs) s.stats.ttft.add(static_cast<double>(result.ttftMs));
-            s.stats.llm.add(ms(llmEnd - llmStart));
+            // A paused request never left this PC, so it must not lower the measured API time.
+            if (!paused) s.stats.llm.add(ms(llmEnd - llmStart));
             log.stage(current, cue.segment, cue.revision, "LLM", result.text,
                 " queue_ms=", wait, " ttft_ms=", result.ttftMs, " api_ms=", ms(llmEnd - llmStart), " since_end_ms=", ms(llmEnd - job.end),
                 " glossary=", result.terms, " tokens_in=", result.inputTokens, " tokens_out=", result.outputTokens,
-                result.text.empty() ? " failed" : "");
+                result.text.empty() ? " failed reason=" + cause + (paused ? " paused" : "") : std::string());
             s.stats.inputTokens += result.inputTokens;
             s.stats.outputTokens += result.outputTokens;
             if (!draft.empty() && (result.text.empty() || draft == result.text)) ++s.stats.kept;
@@ -331,7 +345,9 @@ struct LivePipeline::Impl {
                 s.context.remember(cue.endMs, text.source, text.translation, cue.segment);
             } else {
                 ++s.stats.fallbacks;
-                s.report(cue, "llm_failed");
+                ++s.stats.llmFailures[cause];
+                if (paused) ++s.stats.llmPaused;
+                s.report(cue, "llm_failed", cause);
                 if (draft.empty()) {
                     text.translation = text.source;
                     cue.engine = "original";

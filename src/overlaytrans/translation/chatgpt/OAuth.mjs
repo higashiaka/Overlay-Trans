@@ -4,6 +4,7 @@ import { once } from "node:events";
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
+import { errorDetail } from "./Failure.mjs";
 
 const issuer = "https://auth.openai.com";
 export const resource = "https://api.openai.com/v1";
@@ -14,10 +15,14 @@ export function ensure(ok, message = "Invalid ChatGPT authorization response") {
 
 export async function request(url, options = {}) {
   const response = await fetch(url, {signal: AbortSignal.timeout(15000), ...options, redirect: "error"});
-  if (response.status === 429)
-    throw Object.assign(new Error("ChatGPT limit reached. Manage usage in ChatGPT Settings."), {status:429});
-  ensure(response.ok, "ChatGPT request failed (HTTP " + response.status + "). Check permissions or sign in again.");
-  return response;
+  if (response.ok) return response;
+  const {status} = response;
+  let detail = {};
+  try { detail = errorDetail(JSON.parse((await response.text()).slice(0, 65536))); }
+  catch { /* The status alone still identifies most failures. */ }
+  throw Object.assign(new Error(status === 429 ? "ChatGPT limit reached. Manage usage in ChatGPT Settings." :
+    "ChatGPT request failed (HTTP " + status + "). Check permissions or sign in again."),
+    {...detail, status, retryAfter:Number(response.headers.get("Retry-After")) || undefined});
 }
 
 export function callback(params, state, previous) {
