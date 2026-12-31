@@ -8,16 +8,16 @@ using namespace overlaytrans::translation;
 using Json = nlohmann::json;
 
 int main(int argc, char** argv) try {
-    const bool real = argc == 3 && std::string_view(argv[2]) == "--paid";
-    if (argc < 2 || argc > 3 || (argc == 3 && !real))
-        throw std::runtime_error("translation_compare INPUT.jsonl [--paid]");
+    const bool real = argc >= 3 && std::string_view(argv[2]) == "--paid";
+    if (argc < 2 || argc > 4 || (argc >= 3 && !real))
+        throw std::runtime_error("translation_compare INPUT.jsonl [--paid [SERVICE]]");
     std::ifstream file(argv[1], std::ios::binary);
     if (!file) throw std::runtime_error("Cannot open comparison data");
     Translator machine;
     Refiner refine;
     if (real) {
         machine = loadApiTranslator(ApiProvider::deepL, "ja", "KO");
-        refine = loadRefiner("openai", "Korean");
+        refine = loadRefiner(argc == 4 ? argv[3] : "openai", "Korean", true, 7500);
     }
     Context previous, withChat;
     std::string line;

@@ -1,24 +1,25 @@
 // Real-time local PCM replay. No credentials, provider calls or transcript logging required.
 #include "overlaytrans/network/LivePipeline.h"
-#include "overlaytrans/audio/WavInput.h"
+#include "../speech/Recording.h"
 #include <array>
 #include <algorithm>
 #include <thread>
-#include <fstream>
 #include <iostream>
 
 using namespace std::chrono_literals;
 using namespace overlaytrans;
 
 int main(int argc, char** argv) try {
-    if (argc != 4) throw std::runtime_error("live_replay MODEL WAV full|dynamic|align");
-    const bool align = std::string_view(argv[3]) == "align";
+    if (argc < 4 || argc > 5) throw std::runtime_error("live_replay MODEL WAV full|dynamic|align|early [REPEAT]");
+    const bool early = std::string_view(argv[3]) == "early";
+    const bool align = early || std::string_view(argv[3]) == "align";
+    const int repeat = argc == 5 ? std::stoi(argv[4]) : 3;
     const bool dynamic = std::string_view(argv[3]) != "full";
-    std::ifstream file(argv[2], std::ios::binary);
-    const auto samples = audio::readWav(file);
+    const auto samples = loadRecording(argv[2]);
     network::LiveOptions options;
     options.logLevel = 1;
-    options.align = options.early = align;
+    options.align = align;
+    options.early = early;
     options.speech.limit = 80;
     options.speech.endSilenceFrames = 4;
     options.speech.interimFrames = align ? 10 : 0;
@@ -47,7 +48,7 @@ int main(int argc, char** argv) try {
         finals += cue.engine == "llm";
     };
     std::array<float, 1600> frame{};
-    for (int n = 0; n < 3; ++n) {
+    for (int n = 0; n < repeat; ++n) {
         for (std::size_t at = 0; at < samples.size(); at += frame.size()) {
             frame.fill(0);
             std::copy_n(samples.begin() + at, std::min(frame.size(), samples.size() - at), frame.begin());
