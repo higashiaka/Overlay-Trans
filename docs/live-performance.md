@@ -1,0 +1,104 @@
+# Overlay-Trans 실시간 자막 측정 보고서
+
+## 사용 권장값
+
+웨일에서 등록된 `out/studio/extension`을 다시 로드하고 팝업에서 v0.4.0을 확인한다. 실행 폴더는 `out/OverlayTrans-Cloud`다. 프로젝트 루트에서 실행한다.
+
+```powershell
+.\out\OverlayTrans-Cloud\Start-Live.ps1 -ModelDirectory .\core\models -ReviewWithChat
+```
+
+키는 실행 창에서 입력한다. 구독 보정은 계정 확인 및 YES 동의 후 사용한다. 자동 연결이 꺼져 있으면 로컬 연결 코드를 팝업에 입력한다. 코드를 타인에게 공유하지 않는다. 방송을 바꿀 때는 현재 세션을 중지하고 새 탭에서 시작한다.
+
+- 일본어 방송의 저지연 시험은 Kotoba v2 Q5, Vulkan 0, 동적 문맥 켜기, 중간 인식 끄기, 400ms 무음, 최대 8초, 초안 표시 후 보정을 권장한다. 동적 문맥은 기본으로 꺼져 있다. 빠른 구어와 배경 음악에서 오인식이 늘면 해제한다.
+- 동적 문맥을 쓰지 않고 속도를 우선하면 Small, 이번 평가에서 정확도를 우선하면 Large v3 Turbo Q5가 적합하다. 발화가 길어도 즉시 원문을 보고 싶으면 중간 인식을 2.5초로 켠다.
+- 자동 보정은 명확한 맞장구와 인사 일부를 생략한다. 공백이나 길이만으로 생략하지 않는다. 단어장이 활성화되어 있으면 안전하게 보정을 우선한다. 문맥 비용은 UTF-8 바이트로 제한한다. 실제 모델 토큰 수는 응답 usage에서 집계한다.
+
+## 성능 비교
+
+Windows 11 Pro, MSVC C++20, Ninja Release, whisper.cpp 1.8.2, Vulkan 0 AMD Radeon RX 6600. 기존 방송 39개는 사용자 제공 로그 요약이다. 새 측정은 별도의 로컬 재생으로 실제 방송 전후의 동일 조건 비교가 아니다.
+
+| 평균 ms | 기존 방송 | 새 코드 전체 문맥 | 새 코드 동적 문맥 | 목표 |
+|---|---:|---:|---:|---:|
+| 종료 감지 | 469 | 395 | 405 | 250–400 |
+| STT | 1347 | 1873 | 182 | 500–800 |
+| DeepL 큐 대기 | 341 | 0.064 | 0.060 | ≤50 |
+| 모의 초안 요청 | 385 | 397 | 393 | ≤400 |
+| 모의 LLM 요청 | 1683 | 1688 | 1688 | — |
+| 종료부터 초안 전달 | 2690 | 2714 | 999 | 1000–1500 |
+| 종료부터 최종 전달 | 4374 | 4201 | 2702 | 2000–3000 |
+| 시작부터 최종 전달 | 7510 | 5700 | 4097 | — |
+
+`tests/network/LiveReplay.cpp`로 6초 일본어 음원을 세 차례 실시간 입력했다. 100ms 프레임, 중간 인식 끔, 적응 감지, 400ms 무음, 8초 제한이다. 실제 GPU 추론에 DeepL 385ms와 LLM 1683ms의 고정 모의 대기를 결합했다. 요청·렌더링을 포함한 방송 실측으로 해석할 수 없다. 새 코드의 전체 문맥 측정에는 첫 추론 2723ms가 포함된다. 각각 6개 초안이 전달됐다. 전체 문맥에서는 다음 원문이 먼저 표시되어 최종 1건을 화면에 내보내지 않았고 평균은 실제 전달된 5건 기준이다. 동적 문맥은 6건 모두 전달했다. 동적 문맥 초안/최종 P95는 1001/2803ms다. 두 실험 모두 만료와 용량 초과 드롭은 0건, 보정 큐 최대 1건이다. 장시간 실방송 검증은 남아 있다.
+
+기존에는 한 번역 스레드가 두 제공자를 순서대로 호출했다. 지금은 음성 인식, 초안, 보정에 각 1개 작업 스레드를 둔다. 확정 입력은 초안까지 최대 8건, 보정은 실행 1건과 대기 3건, 발송 대기는 16건으로 제한한다. 모의 첫 보정이 5005ms 지연되는 중 두 번째 발화 생성부터 초안 수신까지 최초 회귀 실행에서 0.15ms였다. 이는 대기 없는 모의 STT와 모의 초안의 스케줄링 결과다. 12개 연속 발화 적체 시험에서도 초안이 계속 진행됐다. 보정 동시성은 1개로 유지했다.
+
+발화 번호와 수정 번호가 뒤로 가면 표시하지 않는다. 이전 세션은 세대 번호로 차단한다. 보정된 번역은 해당 시점의 임시 초안을 대체한다. 늦은 결과도 같은 세션의 후속 문맥에는 쓸 수 있다. 한 공급자당 한 작업이므로 공급자 내부 응답 역전은 구조적으로 발생하지 않는다. 단계 간 역전과 오버레이의 이전 자막 차단을 시험했다.
+
+## 모델 비교
+
+동일한 6초 WAV, 4 CPU 스레드, 각 모델 새 프로세스, 로딩 후 첫 추론과 추가 10회. 다음 표는 첫 번째 비교 실행이다. 10개 표본의 P95와 P99는 모두 최대값이다. 시간 단위는 ms다.
+
+| 모델 | 로딩 | 첫 추론 | 반복 평균 | P50 | P95·P99 | RTF | CER 전체 | 10초 미만 | 10초 이상 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| Base | 299 | 363 | 128 | 128 | 132 | .021 | 21.79% | 43/167 | 91/448 |
+| Small | 540 | 380 | 379 | 377 | 393 | .063 | 10.73% | 21/167 | 45/448 |
+| Large v3 Turbo Q5 | 682 | 1406 | 1405 | 1404 | 1408 | .234 | 3.41% | 4/167 | 17/448 |
+| Kotoba v2 Q5 | 590 | 1387 | 1397 | 1390 | 1441 | .233 | 9.11% | 4/167 | 52/448 |
+| Kotoba 동적 | 604 | 254 | 253 | 252 | 255 | .042 | 9.11% | 5/167 | 51/448 |
+
+수정 전 실행 파일의 동일 WAV Kotoba 첫 추론은 1934ms, 추가 3회 평균 1305ms였다. 전체 문맥 자체에서 일관된 속도 개선은 확인되지 않았다. whisper.cpp의 mel 처리에는 30초 제로 패딩이 있고 기본 audio_ctx=0은 인코더가 모델 기본 1500개 위치를 쓰게 한다. 짧은 입력에서도 큰 인코더 비용이 남는다. 동적 옵션은 실제 샘플 길이에 2초를 더해 20ms 단위로 환산하고 128개 단위로 올림해 모델 상한에서 제한한다. 기본 greedy, no_context, no_timestamps, temperature_inc 0.2 및 기본 토큰 제한을 유지했다. 디코더의 토큰 수와 폴백 횟수는 결과에 따라 달라진다. 같은 모델과 장치에서 컨텍스트와 기본 state를 재사용한다. 인코더와 디코더의 독립 시간은 계측하지 않았다.
+
+정답은 [Google FLEURS ja_jp](https://huggingface.co/datasets/google/fleurs) validation의 서로 다른 ID 12개다. 1519, 1608, 1607, 1634, 1625, 1572, 1604, 1575, 1628, 1598, 1596, 1589를 사용했다. Cer.py와 같은 NFKC, 공백 및 구두점 제외 후 편집 거리이며 10초 미만 5개, 이상 7개다. 방송 정확도와 통계적 비열등성은 확인되지 않았다. 모든 모델에서 6초 디지털 무음을 직접 넣으면 비어 있지 않은 결과가 나왔다. 실제 파이프라인에서는 무음으로 인식 작업을 만들지 않는다. 큰 음악과 말소리를 완전히 분리하는 기능은 없다.
+
+### 자원 측정 반복 실행
+
+| 모델 | 반복 평균 ms | CPU % | GPU % 중앙값 | 최대 작업 집합 MiB | DXGI 로컬 MiB |
+|---|---:|---:|---:|---:|---:|
+| Base | 166 | 1.33 | 93 | 112 | 357 |
+| Small | 490 | 1.20 | 94 | 137 | 820 |
+| Large v3 Turbo Q5 | 1737 | 0.88 | 100 | 110 | 813 |
+| Kotoba | 1704 | 0.91 | 100 | 111 | 758 |
+| Kotoba 동적 | 382 | 1.07 | 93 | 111 | 753 |
+
+CPU는 반복 구간의 프로세스 CPU 시간을 논리 프로세서 24개로 정규화했다. GPU는 Windows GPU 엔진 카운터에서 해당 PID의 가장 높은 엔진 값을 표본별로 취한 중앙값이다. 로딩과 무음 시험이 섞이고 일부 표본은 100%를 넘는 계측 오차가 있어 추세로만 본다. VRAM은 프로세스의 DXGI 로컬 메모리 조회값이며 최고치가 아니다. 수정 전 Kotoba 최대 작업 집합은 182MiB, DXGI 로컬은 758MiB였다. 기존 CPU/GPU 사용률은 수집되지 않았다. 부하와 시점별로 속도 차이가 크다.
+
+## 구독 및 채팅 검증
+
+기존 로그인에서 계정의 표시 가능 모델 9개를 확인했다. 동의받은 합성 문장만 모델당 1회 전송했다. [GPT-6 Luna](https://developers.openai.com/api/docs/models/gpt-6-luna)와 [GPT-5.6 Luna](https://developers.openai.com/api/docs/models/gpt-5.6-luna) 모두 reasoning.effort=none, max_output_tokens=256으로 정상 완료했고 입력 82, 출력 30토큰이었다. 각각 첫 텍스트/완료는 1783/1829ms와 1227/1703ms였다. Node에서 직접 측정해 로컬 HTTP 브리지 왕복은 제외했다. 단건 결과로 우열을 판단하거나 기본 모델을 변경하지 않았다. 실제 DeepL 호출은 하지 않았다.
+
+기존 웨일 Profile 1은 studio 확장을 가리키고 실행 스크립트는 Cloud 폴더에만 프리셋을 기록했다. 이 불일치를 수정했다. 이전 수집기는 지원하지 않는 사이트에서 조용히 종료하고 일부 Twitch DOM과 늦게 추가되는 텍스트 노드를 놓칠 수 있었다. 현재는 오류, 채팅창 여부, 최근 수집 수, 서버 수신 수, 선택 수와 시간을 구분한다. Chromium에서 Twitch 및 YouTube 모의 DOM을 시험했고 별도 통합 시험에서 지연 생성한 YouTube iframe → MV3 → 실제 탭 오디오 → 네이티브 서버 → 모의 보정 → 화면까지 1건 수신 및 선택을 확인했다. 기존 39개 발화가 나온 실제 사이트와 채팅 0건의 단일 원인은 확정할 수 없다. 실제 Twitch, YouTube 라이브와 다시보기의 변경된 DOM, 교차 출처 프레임, 다른 플랫폼은 추가 확인이 필요하다.
+
+## 빌드 및 회귀 검사
+
+Release 빌드 후 CTest 16개가 모두 통과했다. 로컬 서버를 사용한 WinHTTP 시간 초과, 429 및 재요청 억제, 모의 OAuth 갱신, DPAPI, 로그 비식별화, 문맥 순서와 만료, 단어장 검증, 적체와 재시작, 32초 연속 음성, 설정 복원, 실제 Chromium 캡처와 Vulkan 추론을 포함한다. WinHTTP의 수신 시간 제한은 운영체제의 타이머 단위에 따라 늦게 발동할 수 있다. 브리지에는 별도의 AbortSignal을 적용한다.
+
+설치 후 실행 파일, 브리지 두 파일, 웨일 등록 확장과 배포 확장의 코드 및 리소스 15개 해시가 일치했다. 두 review.json은 덮어쓰지 않았다. 배포 실행 파일과 웨일 등록 폴더를 별도 Chromium 프로필에서 열고 Kotoba 원문 자막이 영상 안에 나타나는 것을 확인했다. 기본 설정에서 재생 시작부터 첫 표시까지 6501ms였다. 이 측정은 발화 종료 지연과 다르다. 실제 웨일에서 이미 로드한 확장은 다시 로드해야 한다.
+
+## 재현
+
+```powershell
+$env:OVERLAYTRANS_WHISPER_GPU = '0'
+$m = 'core/models/ggml-kotoba-whisper-v2.0-q5_0.bin'
+$w = 'build/issue77-ninja/japanese-speech.wav'
+out/studio/cloud/speech_benchmark.exe $m $w
+out/studio/cloud/live_replay.exe $m $w full
+out/studio/cloud/live_replay.exe $m $w dynamic
+$env:OVERLAYTRANS_AUDIO_MARGIN_MS = '2000'
+out/studio/cloud/speech_benchmark.exe $m $w
+python tests/speech/Fleurs.py out/studio/cloud/overlaytrans.exe $m --ffmpeg build/denoise-tools/ffmpeg-9.1-essentials_build/bin/ffmpeg.exe
+```
+
+동적 비교 후에는 해당 PowerShell 창을 닫거나 OVERLAYTRANS_AUDIO_MARGIN_MS를 0으로 돌린다. 로컬 측정 산출물은 out/opt-ja와 out/opt-util에 있고 모델과 평가 음원은 배포하지 않는다.
+
+## 이번 작업에서 변경한 파일
+
+- 루트 및 문서 — CMakeLists.txt, docs/live.md, docs/live-performance.md
+- src/overlaytrans/audio — SpeechBuffer.cpp, SpeechBuffer.h
+- src/overlaytrans/speech — Transcribe.cpp, Transcribe.h
+- src/overlaytrans/network — LivePipeline.cpp, LivePipeline.h, SubtitleServer.cpp, SubtitleServer.h, extension/SubtitleClient.mjs
+- src/overlaytrans/monitoring — CaptionLog.h, Latency.h
+- src/overlaytrans/translation — Context.h, api/ApiTranslator.cpp, api/ApiTranslator.h, api/WinHttpTransport.cpp, api/WinHttpTransport.h, chatgpt/Plan.mjs, chatgpt/OAuth.mjs
+- src/overlaytrans/chat — extension/Chat.js
+- src/overlaytrans/command — main.cpp, LiveMenu.h, Start-Live.ps1, extension/Background.mjs, extension/Offscreen.mjs, extension/Popup.html, extension/Popup.mjs, extension/Viewer.mjs, extension/manifest.json
+- tests — chat/BrowserSmoke.cjs, command/extension/ReviewMenu.cjs, command/extension/TabCapture.cjs, network/LivePipelineTests.cpp, network/LiveReplay.cpp, network/SubtitleServerHelper.cpp, network/SubtitleServerTests.py, speech/SpeechBenchmark.cpp, translation/ApiTranslationTests.cpp, translation/ChatGPTTests.mjs, translation/TransportTests.py

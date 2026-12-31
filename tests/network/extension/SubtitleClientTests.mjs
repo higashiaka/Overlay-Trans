@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { createInterface } from "node:readline";
-import { fetchSubtitle } from "../../../src/overlaytrans/network/extension/SubtitleClient.mjs";
+import { checkLive, closeLive, fetchSubtitle, openLive, sendLiveAudio } from "../../../src/overlaytrans/network/extension/SubtitleClient.mjs";
 
 const token = "a".repeat(32);
 const cue = { version: 1, source: "original", translation: "번역", duration_ms: 3000 };
@@ -64,4 +64,65 @@ test("reads a cue from the native authenticated server", {
       await once(child, "exit", { signal: AbortSignal.timeout(5000) });
     }
   }
+});
+
+test("streams PCM frames using the pairing token and the server session", async () => {
+  const session = "b".repeat(32);
+  const pcm = new Uint8Array(3200).buffer;
+  await checkLive(8765, token, async (url, options) => {
+    assert.equal(url, "http://127.0.0.1:8765/v1/live");
+    assert.equal(options.headers.Authorization, `Bearer ${token}`);
+    return new Response(null, { status: 204 });
+  });
+  assert.equal(await openLive(8765, token, async (url, options) => {
+    assert.match(url, /\/v1\/live\/start$/);
+    assert.equal(options.method, "POST");
+    return new Response(session);
+  }), session);
+  const controller = new AbortController();
+  const result = await sendLiveAudio(8765, token, session, pcm, controller.signal, async (url, options) => {
+    assert.match(url, /\/v1\/live$/);
+    assert.equal(options.method, "POST");
+    assert.equal(options.headers["Content-Type"], "application/octet-stream");
+    assert.equal(options.headers["X-Overlay-Session"], session);
+    assert.equal(options.body, pcm);
+    return new Response(null, { status: 204 });
+  });
+  assert.equal(result, null);
+  await closeLive(8765, token, session, async (url, options) => {
+    assert.match(url, /\/v1\/live$/);
+    assert.equal(options.method, "DELETE");
+    assert.equal(options.headers["X-Overlay-Session"], session);
+    return new Response(null, { status: 204 });
+  });
+});
+
+test("validates live event identity, timing and overload warnings", async () => {
+  const session = "b".repeat(32);
+  const event = { ...cue, session_id: session, segment_id: 1, revision: 2,
+    status: "final", start_ms: 100, end_ms: 200, expires_in_ms: 4000 };
+  let warning;
+  const send = data => sendLiveAudio(8765, token, session, new ArrayBuffer(3200),
+    new AbortController().signal, async (_, options) => {
+      assert.equal(options.headers["X-Overlay-Events"], "1");
+      return new Response(JSON.stringify(data), { headers: { "X-Overlay-Warning": "overload" } });
+    }, message => { warning = message; });
+  assert.equal((await send(event)).segment_id, 1);
+  assert.equal(warning, "overload");
+  for (const invalid of [{ session_id: token }, { revision: 0 }, { expires_in_ms: 0 },
+    { end_ms: 10 }, { status: "unknown" }]) {
+    await assert.rejects(send({ ...event, ...invalid }), /응답/);
+  }
+});
+
+test("retries a failed connection once with the same negotiated sequence", async () => {
+  const attempts = [];
+  const send = async (_, options) => {
+    attempts.push(options.headers["X-Overlay-Sequence"]);
+    if (attempts.length === 1) throw new TypeError();
+    return new Response(null, { status: 204 });
+  };
+  await sendLiveAudio(8765, token, "b".repeat(32), new ArrayBuffer(3200),
+    new AbortController().signal, send, undefined, 17);
+  assert.deepEqual(attempts, ["17", "17"]);
 });

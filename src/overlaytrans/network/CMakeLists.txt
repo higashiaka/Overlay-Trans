@@ -8,11 +8,11 @@ FetchContent_Declare(httplib
     DOWNLOAD_NO_EXTRACT TRUE
 )
 FetchContent_MakeAvailable(httplib)
-add_library(overlaytrans_network STATIC SubtitleServer.cpp)
+add_library(overlaytrans_network STATIC SubtitleServer.cpp LivePipeline.cpp BrowserLink.cpp)
 target_include_directories(overlaytrans_network PUBLIC ${PROJECT_SOURCE_DIR}/src)
 target_include_directories(overlaytrans_network SYSTEM PRIVATE ${httplib_SOURCE_DIR})
 target_compile_features(overlaytrans_network PUBLIC cxx_std_20)
-target_link_libraries(overlaytrans_network PRIVATE overlaytrans_subtitle ws2_32 bcrypt)
+target_link_libraries(overlaytrans_network PRIVATE overlaytrans_subtitle overlaytrans_audio ws2_32 bcrypt crypt32 advapi32)
 if(MSVC)
     target_compile_options(overlaytrans_network PRIVATE /W4 /utf-8)
 endif()

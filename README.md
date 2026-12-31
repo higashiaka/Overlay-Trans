@@ -1,6 +1,10 @@
 # Overlay-Trans
 
-실시간 음성 번역 오버레이를 제로베이스로 재구현하는 프로젝트입니다.
+Windows C++20 서버와 Chrome MV3 확장으로 방송 탭의 음성을 번역합니다. 음성 인식은 로컬에서 실행합니다. Node.js 22 이상과 Whisper 모델을 준비하고 Start-Live.cmd를 실행합니다. 확장에서 본인의 API를 연결해 DeepL 단독, LLM 단독 또는 DeepL 초안과 LLM 보정을 선택할 수 있습니다. 자막은 기본적으로 방송 영상 안에 표시합니다.
+
+- [실시간 자막 실행 및 개인정보 안내](docs/live.md)
+- [빌드, 파일 입력 및 SRT 내보내기](docs/reimplementation.md)
+- [실행 단계와 측정 결과](docs/validation-live.md)
 
 기존 구현은 `legacy/`에 보관합니다. 요구사항과 동작을 파악할 때만 참고하며, 기존 코드를 복사하거나 새 구현에서 import·링크·빌드하지 않습니다.
 
@@ -15,6 +19,8 @@ src/overlaytrans/
   translation/    # 번역 요청, 제공자 연동
   subtitle/       # 자막 상태, 타이밍, 표시
   network/        # 앱과 클라이언트 간 통신
+  chat/           # Twitch 및 YouTube 채팅 수집
+  monitoring/     # 최근 지연 통계
   config/         # 설정 로딩과 검증
   command/        # 실행 명령과 옵션
 tests/            # src의 기능별 구성을 따라 작성
@@ -26,4 +32,4 @@ legacy/           # 기존 소스, 의존성, 빌드·배포 설정
 
 기술 구성은 C++ Windows 네이티브 앱 + JavaScript 브라우저 확장, CMake를 유지합니다.
 
-짧은 WAV → Whisper 인식 → GGUF 번역 → SRT 파일 또는 인증된 로컬 HTTP → 브라우저 오버레이의 최소 배치 경로를 구현했습니다. 실시간 캡처·스트리밍과 확장 설치 후 실제 화면 검증은 남아 있습니다. [빌드·실행·검증 범위](docs/reimplementation.md)를 참고하세요.
+WAV 파일에서 자막을 만들거나, Chrome 탭의 오디오를 로컬 서버로 전송해 번역 자막을 표시할 수 있습니다. [빌드와 실행 방법](docs/reimplementation.md)을 참고하세요.
