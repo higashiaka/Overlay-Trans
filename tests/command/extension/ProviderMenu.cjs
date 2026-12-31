@@ -14,7 +14,8 @@ const assert = require("node:assert/strict");
   const env = {...process.env,USERPROFILE:home,HOME:home,LOCALAPPDATA:home};
   // Real account lifecycle, storage, launcher and browser. Replace only OAuth/network.
   const plan = join(home,"Plan.mjs");
-  copyFileSync(resolve(__dirname,"../../../src/overlaytrans/translation/chatgpt/Plan.mjs"),plan);
+  for (const name of ["Plan.mjs","Failure.mjs"])
+    copyFileSync(resolve(__dirname,"../../../src/overlaytrans/translation/chatgpt",name),join(home,name));
   writeFileSync(join(home,"OAuth.mjs"),`
     export const resource = "https://test.invalid";
     export function ensure(x) { if (!x) throw Error("check"); }

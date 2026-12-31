@@ -134,6 +134,33 @@ export async function sendLiveAudio(port, token, sessionId, audio, signal, reque
   return readCue(response, sessionId);
 }
 
+const llmFailures = {
+  usage_limit: "사용 한도 초과 · 잠시 요청을 멈춥니다. 서비스의 사용량을 확인하세요",
+  rate_limit: "요청이 너무 잦음 · 잠시 후 다시 시도합니다",
+  auth: "인증 만료 또는 거부 · 다시 로그인하거나 API 키를 확인하세요",
+  consent: "번역 전송 동의 필요 · ChatGPT 연결에서 동의하세요",
+  permission: "사용 권한 없음 · 플랜과 워크스페이스 정책을 확인하세요",
+  model: "선택한 모델을 사용할 수 없음 · 다른 모델을 고르세요",
+  request: "서비스가 요청 형식을 거부함 · 서버 로그를 확인하세요",
+  timeout: "응답 시간 초과",
+  incomplete: "응답이 중간에 끊김",
+  invalid_response: "응답 형식 오류",
+  refused: "서비스가 번역을 거부함",
+  unavailable: "서비스 일시 장애",
+  network: "네트워크 연결 실패",
+  busy: "이전 요청 처리 중",
+};
+
+export function warningText(warning) {
+  const range = /range_ms=(\d+)-(\d+)/.exec(warning);
+  const cause = /\breason=([a-z_]+)/.exec(warning)?.[1];
+  const reason = warning.startsWith("stt_failed") ? "음성 인식 실패" :
+    warning.startsWith("deepl_failed") ? "DeepL 번역 실패" :
+    warning.startsWith("llm_failed") ? "외부 LLM 번역 실패" +
+      (Object.hasOwn(llmFailures, cause ?? "") ? ": " + llmFailures[cause] : "") : "자막 지연 또는 누락";
+  return reason + (range ? ` (${range[1]}~${range[2]}ms)` : "");
+}
+
 export async function liveMetrics(session) {
   const { url, options } = connection(session.port, session.token, "live/metrics",
     AbortSignal.any([session.controller.signal, AbortSignal.timeout(1200)]));

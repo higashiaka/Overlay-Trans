@@ -1,6 +1,7 @@
 #include "overlaytrans/translation/api/ApiTranslator.h"
 
 #include "overlaytrans/translation/api/WinHttpTransport.h"
+#include "overlaytrans/translation/Failure.h"
 #include <iostream>
 #include <stdexcept>
 
@@ -22,6 +23,18 @@ void rejects(Operation operation, const char* expected) {
     }
     throw std::runtime_error("API accepted invalid input");
 }
+
+template <typename Operation>
+void failsWith(Operation operation, std::string_view reason, bool paused = false) {
+    try {
+        operation();
+    } catch (const overlaytrans::translation::ProviderError& error) {
+        if (error.reason != reason || error.paused != paused)
+            throw std::runtime_error("Wrong failure reason: " + error.reason);
+        return;
+    }
+    throw std::runtime_error("Provider failure was not reported");
+}
 }
 
 int main(int argc, char** argv) {
@@ -32,6 +45,15 @@ int main(int argc, char** argv) {
             rejects([&] { post(L"127.0.0.1", L"/slow", "", "{}"); }, "12002");
             rejects([&] { post(L"127.0.0.1", L"/quota", "", "{}"); }, "429");
             rejects([&] { post(L"127.0.0.1", L"/quota", "", "{}"); }, "cooling down");
+            auto fresh = overlaytrans::translation::makeWinHttpTransport(port, false, 250);
+            for (const auto& [path, reason] : {std::pair{L"/status/401", "auth"}, {L"/status/403", "permission"},
+                    {L"/status/404", "model"}, {L"/status/400", "request"}, {L"/status/500", "unavailable"},
+                    {L"/reason/consent", "consent"}, {L"/reason/private-text", "invalid_response"}})
+                failsWith([&] { fresh(L"127.0.0.1", path, "", "{}"); }, reason);
+            failsWith([&] { fresh(L"127.0.0.1", L"/slow", "", "{}"); }, "timeout");
+            auto limited = overlaytrans::translation::makeWinHttpTransport(port, false, 250);
+            failsWith([&] { limited(L"127.0.0.1", L"/limit", "", "{}"); }, "usage_limit");
+            failsWith([&] { limited(L"127.0.0.1", L"/limit", "", "{}"); }, "usage_limit", true);
             return 0;
         }
         auto deepL = makeApiTranslator(ApiProvider::deepL, "test:fx", "", "ja", "Korean",
@@ -124,6 +146,9 @@ int main(int argc, char** argv) {
             return R"({"choices":[{"finish_reason":"stop","message":{"content":"{\"segment_id\":7,\"translation\":\"안녕\"}"}}],"usage":{"prompt_tokens":18,"completion_tokens":2}})";
         }, "{}", endpoint);
         require(chat({7,"hi"}).inputTokens == 18, "Chat usage mismatch");
+        auto stream = makeRefiner("key", "demo", {}, "{}", {}, "Korean",
+            [](auto&&...) { return R"({"failure":"usage_limit"})"; });
+        failsWith([&] { stream({1, "hi"}); }, "usage_limit");
         return 0;
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

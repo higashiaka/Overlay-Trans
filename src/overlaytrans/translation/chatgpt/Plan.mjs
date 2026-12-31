@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { realpathSync, mkdirSync, existsSync, readFileSync, writeFileSync, renameSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { ensure, signIn, refreshSession, revoke, request, resource } from "./OAuth.mjs";
+import { classify, describe, eventFailure, failure, pauseSeconds, refreshFailure } from "./Failure.mjs";
 
 export function protect(bytes, decrypt = false) {
   // DPAPI input and output travel through private pipes, never command-line arguments.
@@ -42,7 +43,7 @@ export async function completed(body, start = performance.now(), onText) {
         text += event.delta;
         if (text.length <= 8192) onText?.(text);
       }
-      ensure(!["response.failed","response.incomplete","error"].includes(event.type));
+      if (["response.failed","response.incomplete","error"].includes(event.type)) throw eventFailure(event);
       if (event.type === "response.completed") {
         const result = event.response;
         ensure(result.status === "completed");
@@ -53,7 +54,7 @@ export async function completed(body, start = performance.now(), onText) {
       }
     }
   }
-  throw new Error("Incomplete ChatGPT response");
+  throw failure("incomplete");
 }
 
 export function bridge(secret, defaultModel, send, allowed = [defaultModel]) {
@@ -61,8 +62,9 @@ export function bridge(secret, defaultModel, send, allowed = [defaultModel]) {
   return createServer(async (req, res) => {
     if (req.method !== "POST" || req.url !== "/v1/responses" || req.headers.authorization !== "Bearer " + secret)
       return res.writeHead(403).end();
-    if (busy) return res.writeHead(429).end();
+    if (busy) return res.writeHead(429, {"X-OT-Failure":"busy"}).end();
     busy = true;
+    let sent = false;
     try {
       let raw = "";
       req.setEncoding("utf8");
@@ -96,14 +98,17 @@ export function bridge(secret, defaultModel, send, allowed = [defaultModel]) {
           res.write(line);
         };
       }
+      sent = true;
       const result = await send(payload, timeout_ms, preview);
       if (!res.headersSent) res.writeHead(200, {"Content-Type":"application/json"});
       res.end(JSON.stringify(result));
     } catch (error) {
-      if (res.headersSent) return res.destroy();
-      if (error.status === 429) return res.writeHead(429).end();
-      console.error("ChatGPT review failed. Check sign-in and Settings > Usage in ChatGPT.");
-      res.writeHead(502).end();
+      const reason = classify(error, sent ? "invalid_response" : "request");
+      const pause = pauseSeconds(reason, error.retryAfter);
+      console.error("ChatGPT review failed:", describe(reason, error));
+      // A preview already committed the 200 status, so end the stream with the reason instead.
+      if (res.headersSent) return res.end(JSON.stringify({failure:reason}));
+      res.writeHead(pause ? 429 : 502, {"X-OT-Failure":reason, ...(pause ? {"Retry-After":String(pause)} : {})}).end();
     } finally { busy = false; }
   });
 }
@@ -159,7 +164,10 @@ export async function runPlan(argv, managed) {
       save(next);
     }
     async function api(path, options) {
-      if (state.profile.expires < Date.now() + 60000) save(await refreshSession(state.profile));
+      if (state.profile.expires < Date.now() + 60000) {
+        const next = await refreshSession(state.profile).catch(error => { throw refreshFailure(error); });
+        save(next);
+      }
       return request(resource + path, {...options, headers:{"Content-Type":"application/json",
         Authorization:"Bearer " + state.profile.access}});
     }
@@ -200,7 +208,7 @@ export async function runPlan(argv, managed) {
     ui.close();
     const secret = randomBytes(32).toString("hex");
     const server = bridge(secret, model, async (payload, timeout, preview) => {
-      ensure(approved(),"Review consent required");
+      if (!approved()) throw failure("consent");
       const start = performance.now();
       const response = await api("/responses", {method:"POST",body:JSON.stringify(payload),signal:AbortSignal.timeout(timeout)});
       return completed(response.body, start, preview);

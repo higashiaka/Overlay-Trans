@@ -1,4 +1,5 @@
 #include "WinHttpTransport.h"
+#include "overlaytrans/translation/Failure.h"
 
 #include <windows.h>
 #include <winhttp.h>
@@ -19,7 +20,31 @@ using HttpHandle = std::unique_ptr<void, CloseHandle>;
 
 [[noreturn]] void fail(const char* operation) {
     const auto code = GetLastError();
-    throw std::runtime_error(std::string(operation) + " (WinHTTP " + std::to_string(code) + ")");
+    throw ProviderError(code == ERROR_WINHTTP_TIMEOUT ? "timeout" : "network",
+        std::string(operation) + " (WinHTTP " + std::to_string(code) + ")");
+}
+
+std::string statusReason(DWORD status) {
+    switch (status) {
+        case 401: return "auth";
+        case 403: return "permission";
+        case 404: return "model";
+        case 429: return "rate_limit";
+        case 456: return "usage_limit";
+    }
+    return status >= 500 ? "unavailable" : "request";
+}
+
+// Only the loopback ChatGPT bridge may name its own reason.
+std::string failureReason(HINTERNET request, DWORD status, bool secure) {
+    std::array<wchar_t, 32> value{};
+    DWORD size = sizeof(value);
+    if (secure || !WinHttpQueryHeaders(request, WINHTTP_QUERY_CUSTOM, L"X-OT-Failure",
+            value.data(), &size, WINHTTP_NO_HEADER_INDEX)) return statusReason(status);
+    std::string reason;
+    for (const auto c : std::wstring_view(value.data()))
+        reason += c < 128 ? static_cast<char>(c) : '?';
+    return reason;
 }
 }
 
@@ -41,6 +66,7 @@ StreamPost makeStreamTransport(std::uint16_t port, bool secure, int timeout) {
         std::wstring host;
         std::shared_ptr<void> connection;
         std::chrono::steady_clock::time_point blockedUntil{};
+        std::string reason;
     };
     return [session, port, secure, pool = std::make_shared<Pool>()](const wchar_t* host, const wchar_t* path,
                      const std::string& authorization, const std::string& body, const LineHandler& line) {
@@ -48,7 +74,7 @@ StreamPost makeStreamTransport(std::uint16_t port, bool secure, int timeout) {
             throw std::runtime_error("Plain HTTP requires a loopback endpoint");
         std::unique_lock guard(pool->lock);
         if (std::chrono::steady_clock::now() < pool->blockedUntil)
-            throw std::runtime_error("Translation provider is cooling down");
+            throw ProviderError(pool->reason, "Translation provider is cooling down", true);
         if (!pool->connection || pool->host != host) {
             pool->connection.reset(WinHttpConnect(session.get(), host, port, 0), CloseHandle{});
             if (!pool->connection) fail("Cannot connect to translation API");
@@ -82,6 +108,7 @@ StreamPost makeStreamTransport(std::uint16_t port, bool secure, int timeout) {
                 continue;
             }
             if (status != 200) {
+                const auto reason = failureReason(request.get(), status, secure);
                 if (status == 429 || status == 456 || status == 503) {
                     DWORD delay = 0;
                     DWORD length = sizeof(delay);
@@ -89,6 +116,7 @@ StreamPost makeStreamTransport(std::uint16_t port, bool secure, int timeout) {
                         WINHTTP_HEADER_NAME_BY_INDEX, &delay, &length, WINHTTP_NO_HEADER_INDEX) || !delay)
                         delay = status == 456 ? 300 : 5;
                     std::lock_guard cooldown(pool->lock);
+                    pool->reason = reason;
                     pool->blockedUntil = std::chrono::steady_clock::now() + std::chrono::seconds(delay);
                 }
                 std::string hint;
@@ -96,7 +124,7 @@ StreamPost makeStreamTransport(std::uint16_t port, bool secure, int timeout) {
                     case 401: case 403: hint = " Check the API key and account permissions."; break;
                     case 429: case 456: hint = " Check rate limits and quota."; break;
                 }
-                throw std::runtime_error("Translation API returned HTTP " + std::to_string(status) + "." + hint);
+                throw ProviderError(reason, "Translation API returned HTTP " + std::to_string(status) + "." + hint);
             }
 
             constexpr std::size_t limit = 131072;

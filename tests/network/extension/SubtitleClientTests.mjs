@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { createInterface } from "node:readline";
-import { checkLive, closeLive, fetchSubtitle, openLive, sendLiveAudio } from "../../../src/overlaytrans/network/extension/SubtitleClient.mjs";
+import { checkLive, closeLive, fetchSubtitle, openLive, sendLiveAudio, warningText } from "../../../src/overlaytrans/network/extension/SubtitleClient.mjs";
 
 const token = "a".repeat(32);
 const cue = { version: 1, source: "original", translation: "번역", duration_ms: 3000 };
@@ -95,6 +95,15 @@ test("streams PCM frames using the pairing token and the server session", async 
     assert.equal(options.headers["X-Overlay-Session"], session);
     return new Response(null, { status: 204 });
   });
+});
+
+test("explains why external review failed", () => {
+  const warning = reason => warningText("llm_failed segment=2 range_ms=100-900 reason=" + reason);
+  assert.match(warning("usage_limit"), /사용 한도 초과.*\(100~900ms\)/);
+  assert.match(warning("consent"), /동의 필요/);
+  for (const unknown of ["future", "constructor"])
+    assert.equal(warning(unknown), "외부 LLM 번역 실패 (100~900ms)");
+  assert.equal(warningText("deepl_failed segment=1 range_ms=0-100"), "DeepL 번역 실패 (0~100ms)");
 });
 
 test("validates live event identity, timing and overload warnings", async () => {

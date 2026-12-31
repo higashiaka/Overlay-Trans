@@ -1,5 +1,6 @@
 #include "ApiTranslator.h"
 #include "WinHttpTransport.h"
+#include "overlaytrans/translation/Failure.h"
 
 #include <json.hpp>
 
@@ -77,7 +78,7 @@ std::string deepLLanguage(std::string language) {
 
 std::string openAiOutput(const Json& response) {
     if (response.at("status") != "completed")
-        throw std::runtime_error("OpenAI did not complete the translation");
+        throw ProviderError("incomplete", "OpenAI did not complete the translation");
     std::string output;
     const auto& items = response.at("output");
     if (!items.is_array()) throw std::runtime_error("OpenAI returned an invalid translation");
@@ -86,7 +87,7 @@ std::string openAiOutput(const Json& response) {
         const auto& content = item.at("content");
         if (!content.is_array()) throw std::runtime_error("OpenAI returned an invalid translation");
         for (const auto& part : content) {
-            if (part.at("type") == "refusal") throw std::runtime_error("OpenAI declined the translation");
+            if (part.at("type") == "refusal") throw ProviderError("refused", "OpenAI declined the translation");
             if (part.at("type") == "output_text") output += part.at("text").get<std::string>();
         }
     }
@@ -246,10 +247,12 @@ Refiner makeRefiner(std::string key, std::string model, JsonPost post, std::stri
         const auto response = Json::parse(streamPost ?
             streamPost(endpoint.host.c_str(), endpoint.path.c_str(), auth, request.dump(), line) :
             post(endpoint.host.c_str(), endpoint.path.c_str(), auth, request.dump()));
+        if (streamPost && response.contains("failure"))
+            throw ProviderError(response.at("failure").get<std::string>(), "ChatGPT stream failed");
         std::string content;
         if (endpoint.chat) {
             const auto& choice = response.at("choices").at(0);
-            if (choice.at("finish_reason") != "stop") throw std::runtime_error("Incomplete LLM output");
+            if (choice.at("finish_reason") != "stop") throw ProviderError("incomplete", "Incomplete LLM output");
             content = choice.at("message").at("content").get<std::string>();
         } else content = openAiOutput(response);
         auto output = Json::parse(content);

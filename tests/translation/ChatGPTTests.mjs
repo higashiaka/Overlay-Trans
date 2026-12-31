@@ -2,8 +2,78 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { generateKeyPairSync, sign } from "node:crypto";
 import { once } from "node:events";
-import { callback, credentials, identity, refreshSession } from "../../src/overlaytrans/translation/chatgpt/OAuth.mjs";
+import { callback, credentials, identity, refreshSession, request } from "../../src/overlaytrans/translation/chatgpt/OAuth.mjs";
 import { protect, completed, bridge } from "../../src/overlaytrans/translation/chatgpt/Plan.mjs";
+import { classify, failure, refreshFailure } from "../../src/overlaytrans/translation/chatgpt/Failure.mjs";
+
+async function bridged(t, send) {
+  const log = t.mock.method(console, "error", () => {});
+  const server = bridge("local","model",send);
+  server.listen(0,"127.0.0.1");
+  await once(server,"listening");
+  t.after(() => server.close());
+  const response = await fetch("http://127.0.0.1:"+server.address().port+"/v1/responses", {
+    method:"POST", headers:{Authorization:"Bearer local"},
+    body:JSON.stringify({instructions:"review",input:'{"segment_id":1}',stream_preview:true})});
+  return {response, text:await response.text(), log:log.mock.calls.map(c => c.arguments.join(" ")).join("\n")};
+}
+
+const upstream = (status, body, headers) => async t => {
+  t.mock.method(globalThis, "fetch", async () => new Response(JSON.stringify(body), {status, headers}));
+  try { await request("https://example.test"); } catch (error) { return error; } finally { t.mock.restoreAll(); }
+};
+const event = data => async () => {
+  try { await completed(new Response("data: "+JSON.stringify(data)+"\n\n").body); } catch (error) { return error; }
+};
+const secret = "private caption user@example.test";
+for (const [name, make, reason, status, retry] of [
+  ["plan limit", upstream(429,{error:{code:"subscription_sharing_usage_limit_exceeded",message:secret}}),"usage_limit",429,"300"],
+  ["limit with a delay", upstream(429,{error:{code:"subscription_sharing_usage_limit_exceeded"}},{"Retry-After":"60"}),"usage_limit",429,"60"],
+  ["bare 429", upstream(429,{}),"rate_limit",429,"5"],
+  ["expired token", upstream(401,{detail:secret}),"auth",502],
+  ["policy", upstream(403,{error:{code:"subscription_sharing_user_not_eligible"}}),"permission",502],
+  ["missing model", upstream(404,{error:{code:"model_not_found"}}),"model",502],
+  ["rejected model", upstream(400,{error:{code:"subscription_sharing_unsupported_capability",param:"model"}}),"model",502],
+  ["rejected field", upstream(400,{error:{code:"subscription_sharing_unsupported_capability",param:"max_output_tokens",message:secret}}),"request",502],
+  ["unchecked usage", upstream(503,{error:{code:"subscription_sharing_usage_unavailable"}}),"unavailable",502],
+  ["failed event", event({type:"response.failed",response:{error:{code:"subscription_sharing_usage_limit_exceeded",message:secret}}}),"usage_limit",429,"300"],
+  ["failed rate event", event({type:"response.failed",response:{error:{code:"rate_limit_exceeded"}}}),"rate_limit",429,"5"],
+  ["incomplete event", event({type:"response.incomplete",response:{incomplete_details:{reason:"max_output_tokens"}}}),"incomplete",502],
+  ["filtered event", event({type:"response.incomplete",response:{incomplete_details:{reason:"content_filter"}}}),"refused",502],
+  ["flat error event", event({type:"error",code:"server_error",message:secret}),"unavailable",502],
+  ["unknown error event", event({type:"error",message:secret}),"unavailable",502],
+  ["closed stream", event({type:"response.created"}),"incomplete",502],
+  ["consent", async () => failure("consent"),"consent",502],
+  ["timeout", async () => new DOMException(secret,"TimeoutError"),"timeout",502],
+  ["connection", async () => new TypeError("fetch failed",{cause:new Error(secret)}),"network",502],
+  ["malformed JSON", async () => new SyntaxError(secret),"invalid_response",502]
+]) test("bridge classifies " + name, async t => {
+  const error = await make(t);
+  assert.ok(error);
+  const {response,text,log} = await bridged(t, async () => { throw error; });
+  assert.equal(response.headers.get("X-OT-Failure"),reason);
+  assert.equal(response.status,status);
+  assert.equal(response.headers.get("Retry-After"),retry ?? null);
+  assert.ok(log.includes("reason="+reason));
+  assert.ok(!(log+text).includes("private") && !(log+text).includes("example"));
+  if (name === "rejected field") assert.match(log,/status=400 code=subscription_sharing_unsupported_capability param=max_output_tokens$/);
+});
+
+test("failure after a preview ends the stream with its reason", async t => {
+  const {response,text} = await bridged(t, async (_, __, emit) => {
+    emit('{"segment_id":1,"translation":"안녕');
+    throw failure("usage_limit");
+  });
+  assert.equal(response.status,200);
+  assert.deepEqual(JSON.parse(text.split("\n").at(-1)),{failure:"usage_limit"});
+});
+
+test("rejected refresh asks for a new sign-in but outages do not", async t => {
+  for (const [make,reason] of [[upstream(400,{error:"invalid_grant"}),"auth"], [upstream(400,{}),"auth"],
+    [upstream(403,{}),"auth"], [upstream(503,{}),"unavailable"], [async () => new Error("scope"),"auth"],
+    [async () => new DOMException("slow","TimeoutError"),"timeout"]])
+    assert.equal(classify(refreshFailure(await make(t))),reason);
+});
 
 test("preview checks segment and handles partial escapes", async t => {
   const server = bridge("local","model",async (_, __, emit) => {
