@@ -4,6 +4,11 @@
   "name": "Overlay-Trans",
   "version": "0.5.4",
   "description": "현재 탭의 음성을 로컬에서 인식하고 번역 자막을 표시합니다.",
+  "icons": {
+    "16": "icons/16.png",
+    "48": "icons/48.png",
+    "128": "icons/128.png"
+  },
   "permissions": [
     "storage",
     "nativeMessaging",

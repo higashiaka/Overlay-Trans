@@ -133,7 +133,8 @@ if(BUILD_TESTING)
             "${OVERLAYTRANS_NODE_EXECUTABLE}" --test
             "${PROJECT_SOURCE_DIR}/tests/network/extension/SubtitleClientTests.mjs"
             "${PROJECT_SOURCE_DIR}/tests/subtitle/extension/OverlayTests.cjs"
-            "${PROJECT_SOURCE_DIR}/tests/command/extension/BackgroundTests.mjs")
+            "${PROJECT_SOURCE_DIR}/tests/command/extension/BackgroundTests.mjs"
+            "${PROJECT_SOURCE_DIR}/tests/command/extension/StoreTests.mjs")
     endif()
     if(OVERLAYTRANS_ENABLE_SERVER)
         find_package(Python3 COMPONENTS Interpreter QUIET)
@@ -188,7 +189,7 @@ endif()
 # Upstream model weights and local user settings are intentionally excluded.
 install(TARGETS overlaytrans RUNTIME DESTINATION . COMPONENT OverlayTrans)
 install(DIRECTORY "${PROJECT_BINARY_DIR}/extension/" DESTINATION extension COMPONENT OverlayTrans
-    FILES_MATCHING PATTERN "*.js" PATTERN "*.mjs" PATTERN "*.html" PATTERN "*.css" PATTERN "manifest.json")
+    FILES_MATCHING PATTERN "*.js" PATTERN "*.mjs" PATTERN "*.html" PATTERN "*.css" PATTERN "*.png" PATTERN "manifest.json")
 install(FILES src/overlaytrans/config/LiveProfile.mjs DESTINATION config COMPONENT OverlayTrans)
 install(DIRECTORY src/overlaytrans/translation/chatgpt DESTINATION . COMPONENT OverlayTrans)
 install(FILES src/overlaytrans/command/Start-Live.ps1 src/overlaytrans/command/Start-Live.cmd LICENSE docs/live.md docs/NOTICE.txt DESTINATION . COMPONENT OverlayTrans)
