@@ -25,7 +25,7 @@ test("popup can show and hide a cue in the captured active tab", async () => {
     assert.equal(listeners[0](message, { url: popup }, resolve), true);
   });
   assert.deepEqual(await send({ type: "show", port: 8765, token: "a".repeat(32) }), { ok: true });
-  assert.deepEqual(injected[0], { target: { tabId: 7 }, files: ["overlay.js"] });
+  assert.deepEqual(injected[0], { target: { tabId: 7 }, files: ["reading.js","overlay.js"] });
   assert.equal(messages[0].id, 7);
   assert.equal(messages[0].message.type, "overlaytrans.show");
   assert.equal(messages[0].message.cue.translation, "번역");

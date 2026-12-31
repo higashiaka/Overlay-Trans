@@ -1,0 +1,31 @@
+import {test} from "node:test";
+import assert from "node:assert/strict";
+import {mkdtempSync,readFileSync,writeFileSync,rmSync} from "node:fs";
+import {tmpdir} from "node:os";
+import {join} from "node:path";
+import {openProfile} from "../../src/overlaytrans/config/LiveProfile.mjs";
+
+test("per-user encrypted settings survive restart, replacement and deletion", t=>{
+  const home = mkdtempSync(join(tmpdir(),"overlay-profile-"));
+  t.after(()=>rmSync(home,{recursive:true,force:true}));
+  const profile = openProfile(home);
+  const launch = {model:"model.bin",history:"15",chat:true};
+  profile.update("deepl",["test-secret","",""],launch);
+  profile.update("openai",["test-other","test-model",""],launch);
+  const reopened = openProfile(home);
+  assert.deepEqual(reopened.launch,launch);
+  assert.equal(reopened.environment().DEEPL_API_KEY,"test-secret");
+  assert.equal(reopened.environment().OPENAI_TRANSLATION_MODEL,"test-model");
+  assert.deepEqual(openProfile(join(home,"another")).environment(),{});
+  assert.throws(()=>reopened.update("PATH",["x","",""],launch));
+  const path = join(home,".config","overlaytrans","live.enc");
+  assert.ok(!readFileSync(path).includes("test-secret"));
+  reopened.update("deepl",["replacement","",""],launch);
+  assert.equal(openProfile(home).environment().DEEPL_API_KEY,"replacement");
+  reopened.update("deepl",["","",""],launch);
+  assert.equal(openProfile(home).environment().DEEPL_API_KEY,undefined);
+  const bytes = readFileSync(path);
+  bytes[bytes.length-1] ^= 1;
+  writeFileSync(path,bytes);
+  assert.throws(()=>openProfile(home));
+});

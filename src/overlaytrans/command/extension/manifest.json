@@ -1,11 +1,55 @@
 {
   "manifest_version": 3,
   "minimum_chrome_version": "116",
-  "name": "Overlay-Trans Preview",
-  "version": "0.1.0",
-  "description": "로컬 앱이 만든 녹음 자막을 현재 페이지 위에 표시합니다.",
-  "permissions": ["activeTab", "scripting"],
-  "host_permissions": ["http://127.0.0.1/*"],
-  "background": { "service_worker": "background.mjs", "type": "module" },
-  "action": { "default_title": "Overlay-Trans", "default_popup": "popup.html" }
+  "name": "Overlay-Trans",
+  "version": "0.5.4",
+  "description": "현재 탭의 음성을 로컬에서 인식하고 번역 자막을 표시합니다.",
+  "permissions": [
+    "storage",
+    "nativeMessaging",
+    "activeTab",
+    "scripting",
+    "tabCapture",
+    "offscreen"
+  ],
+  "host_permissions": [
+    "http://127.0.0.1/*",
+    "https://www.youtube.com/*",
+    "https://www.twitch.tv/*"
+  ],
+  "background": {
+    "service_worker": "background.mjs",
+    "type": "module"
+  },
+  "options_ui": {
+    "page": "popup.html",
+    "open_in_tab": true
+  },
+  "action": {
+    "default_title": "Overlay-Trans",
+    "default_popup": "popup.html"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://www.youtube.com/*",
+        "https://www.twitch.tv/*"
+      ],
+      "js": [
+        "player-audio.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ],
+  "web_accessible_resources": [
+    {
+      "resources": [
+        "pcm-capture.js"
+      ],
+      "matches": [
+        "https://www.youtube.com/*",
+        "https://www.twitch.tv/*"
+      ]
+    }
+  ]
 }

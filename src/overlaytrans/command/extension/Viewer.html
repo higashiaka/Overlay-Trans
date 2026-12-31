@@ -1,0 +1,8 @@
+<!doctype html><html lang="ko"><meta charset="utf-8"><title>Overlay-Trans · 시청 창</title>
+<link rel="stylesheet" href="viewer.css">
+<main><video playsinline autoplay></video><div id="caption"></div></main>
+<nav><select id="delay"><option value="auto">자동 보정</option><option value="manual">직접 설정</option><option value="off">보정 끄기</option></select>
+<input id="seconds" aria-label="지연 시간" type="range" min="0" max="10" step=".25" value="2"><output></output>
+<button id="resume">재생</button><button id="source">원문</button><button id="log">자막 기록</button><button id="full">전체 화면</button><button id="original">원본 탭</button><button id="stop">종료</button></nav>
+<aside hidden><button id="clear">기록 비우기</button><article></article></aside>
+<script type="module" src="offscreen.mjs"></script></html>

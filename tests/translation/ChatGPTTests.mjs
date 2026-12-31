@@ -1,0 +1,135 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { generateKeyPairSync, sign } from "node:crypto";
+import { once } from "node:events";
+import { callback, credentials, identity, refreshSession } from "../../src/overlaytrans/translation/chatgpt/OAuth.mjs";
+import { protect, completed, bridge } from "../../src/overlaytrans/translation/chatgpt/Plan.mjs";
+
+test("preview checks segment and handles partial escapes", async t => {
+  const server = bridge("local","model",async (_, __, emit) => {
+    emit('{"segment_id":2,"translation":"wrong');
+    emit('{"segment_id":1,"translation":"안녕\\');
+    emit('{"segment_id":1,"translation":"안녕\\"해"}');
+    return {status:"completed"};
+  });
+  server.listen(0,"127.0.0.1");
+  await once(server,"listening");
+  t.after(() => server.close());
+  const res = await fetch("http://127.0.0.1:"+server.address().port+"/v1/responses", {
+    method:"POST", headers:{Authorization:"Bearer local"},
+    body:JSON.stringify({instructions:"review",input:'{"segment_id":1}',stream_preview:true})});
+  assert.deepEqual((await res.text()).split("\n").map(line => JSON.parse(line)), [
+    {segment_id:1,translation:"안녕"}, {segment_id:1,translation:'안녕"해'}, {status:"completed"}]);
+});
+
+test("registration binds state and issued client", () => {
+  const params = new URLSearchParams("state=a&client_id=oaiapp_test&code=x");
+  assert.equal(callback(params,"a").client,"oaiapp_test");
+  assert.throws(() => callback(params,"other"));
+  assert.throws(() => callback(params,"a",{client:"oaiapp_old"}));
+  params.delete("client_id");
+  assert.throws(() => callback(params,"a"));
+  assert.equal(callback(params,"a",{client:"oaiapp_old"}).client,"oaiapp_old");
+  params.set("error","access_denied");
+  assert.throws(() => callback(params,"a"));
+});
+
+test("ID token requires valid signature, account and nonce", () => {
+  const {privateKey,publicKey} = generateKeyPairSync("rsa",{modulusLength:2048});
+  const keys = [{...publicKey.export({format:"jwk"}),kid:"a"}];
+  const encode = data => Buffer.from(JSON.stringify(data)).toString("base64url");
+  const payload = encode({alg:"RS256",kid:"a"}) + "." + encode({iss:"https://auth.openai.com",
+    aud:"app",exp:Date.now()/1000+60,nonce:"n",sub:"user"});
+  const jwt = payload + "." + sign("RSA-SHA256",Buffer.from(payload),privateKey).toString("base64url");
+  assert.equal(identity(jwt,keys,"app","n").sub,"user");
+  assert.throws(() => identity(jwt,keys,"app","n",{sub:"another"}));
+  assert.throws(() => identity(jwt,keys,"app","x"));
+  assert.throws(() => identity(jwt,keys,"other","n"));
+  assert.throws(() => identity(payload+".AAAA",keys,"app","n"));
+});
+
+test("plan scope and rotating credentials", () => {
+  const tokens = {access_token:"a", refresh_token:"b", expires_in:3600, token_type:"Bearer"};
+  assert.throws(() => credentials(tokens));
+  const first = credentials({...tokens,scope:"openid chatgpt.tokens.use.direct"});
+  assert.equal(credentials({...tokens,refresh_token:"c"}, first).refresh,"c");
+  assert.throws(() => credentials({...tokens,scope:"openid"},first));
+});
+
+test("refresh rotates the login without losing the selected account",async t => {
+  t.mock.method(globalThis, "fetch", async (_,options) => {
+    assert.equal(options.body.get("grant_type"),"refresh_token");
+    assert.equal(options.body.get("refresh_token"),"old");
+    return Response.json({access_token:"updated",refresh_token:"new",token_type:"Bearer",expires_in:120});
+  });
+  const next = await refreshSession({sub:"example",client:"client",refresh:"old",scope:"chatgpt.tokens.use.direct"});
+  assert.equal(next.refresh,"new");
+  assert.equal(next.sub,"example");
+  assert.equal(next.access,"updated");
+});
+
+test("Windows user protected storage", {skip:process.platform !== "win32"}, () => {
+  const data = Buffer.from("dummy account");
+  const encrypted = protect(data);
+  assert.ok(!encrypted.includes(data));
+  assert.deepEqual(protect(encrypted,true),data);
+});
+
+test("stream requires completed event",async () => {
+  const delta = 'data: {"type":"response.output_text.delta","delta":"ok"}\r\n\r\n';
+  await assert.rejects(completed(new Response(delta).body));
+  const done = 'data: {"type":"response.completed","response":{"status":"completed"}}\n\n';
+  assert.equal((await completed(new Response(delta+done).body)).output[0].content[0].text,"ok");
+});
+
+test("only account-listed models can override the chosen default", async t => {
+  let selected;
+  const server = bridge("local","one",async payload => {
+    selected = payload.model;
+    return {status:"completed"};
+  }, ["one","two"]);
+  server.listen(0,"127.0.0.1");
+  await once(server,"listening");
+  t.after(() => server.close());
+  for (const model of ["two","unlisted"]) {
+    const response = await fetch("http://127.0.0.1:"+server.address().port+"/v1/responses",{
+      method:"POST",headers:{Authorization:"Bearer local"},
+      body:JSON.stringify({model,instructions:"review",input:"sample"})});
+    assert.equal(response.status,200);
+    assert.equal(selected,model === "two" ? "two" : "one");
+  }
+});
+
+test("Luna uses measured settings and forwards rate limits",async t => {
+  let calls = 0;
+  const server = bridge("test","gpt-6-luna",async (payload, timeout) => {
+    assert.equal(timeout,1200);
+    assert.equal(payload.reasoning.effort,"none");
+    assert.equal(payload.max_output_tokens,256);
+    calls++;
+    throw Object.assign(new Error(), {status:429});
+  });
+  server.listen(0,"127.0.0.1");
+  await once(server,"listening");
+  t.after(() => server.close());
+  const response = await fetch("http://127.0.0.1:"+server.address().port+"/v1/responses",{
+    method:"POST",headers:{Authorization:"Bearer test"},
+    body:JSON.stringify({instructions:"review",input:"sample",timeout_ms:1200})});
+  assert.equal(response.status,429);
+  assert.equal(calls,1);
+});
+
+test("only authenticated caption requests use the selected model",async t => {
+  let sent;
+  const server = bridge("local","selected",async request => { sent=request; return {status:"completed"}; });
+  server.listen(0,"127.0.0.1");
+  await once(server,"listening");
+  t.after(() => server.close());
+  const url = "http://127.0.0.1:" + server.address().port + "/v1/responses";
+  const options = {method:"POST",body:JSON.stringify({instructions:"review",input:"draft",store:true,model:"other"})};
+  assert.equal((await fetch(url,options)).status,403);
+  assert.equal(sent,undefined);
+  const result = await fetch(url,{...options,headers:{Authorization:"Bearer local"}});
+  assert.equal(result.status,200);
+  assert.deepEqual(sent,{instructions:"review",input:[{role:"user",content:"draft"}],model:"selected",store:false,stream:true});
+});

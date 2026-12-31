@@ -1,11 +1,11 @@
-"""Optional real-model integration test; not a recognition/translation quality benchmark."""
+"""Optional live API test. Pass @deepl or @openai as provider. May incur charges."""
 import pathlib
 import subprocess
 import sys
 import tempfile
 import wave
 
-executable, speech_model, translation_model, recording = sys.argv[1:]
+executable, speech_model, provider, recording = sys.argv[1:]
 with tempfile.TemporaryDirectory(prefix="overlaytrans-subtitle-") as directory:
     root = pathlib.Path(directory)
     audio = root / "input.wav"
@@ -13,7 +13,7 @@ with tempfile.TemporaryDirectory(prefix="overlaytrans-subtitle-") as directory:
     with wave.open(recording, "rb") as source, wave.open(str(audio), "wb") as target:
         target.setparams(source.getparams())
         target.writeframes(source.readframes(3 * 16000))
-    command = [executable, "subtitle", speech_model, translation_model, str(audio),
+    command = [executable, "subtitle", speech_model, provider, str(audio),
                "en", "Korean", str(output)]
     result = subprocess.run(command, capture_output=True, timeout=120)
     if result.returncode:
