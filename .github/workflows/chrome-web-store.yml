@@ -1,0 +1,53 @@
+# Builds only the extension. It is unrelated to the archived release workflow in legacy/.
+# Manual runs need this file on the default branch; a webstore-v<version> tag works from any branch.
+name: Chrome Web Store
+
+on:
+  push:
+    tags: ["webstore-v*"]
+  workflow_dispatch:
+    inputs:
+      submit_for_review:
+        description: Upload the ZIP and submit it for staged publishing
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: chrome-web-store
+  cancel-in-progress: false
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Build extension
+        run: |
+          cmake -S . -B build -DOVERLAYTRANS_ENABLE_SPEECH=OFF -DOVERLAYTRANS_ENABLE_API_TRANSLATION=OFF -DOVERLAYTRANS_ENABLE_SERVER=OFF
+          cmake --build build --target overlaytrans_extension
+      - run: ctest --test-dir build -R '^browser.extension$' --no-tests=error --output-on-failure
+      - run: node src/overlaytrans/command/extension/store/Check.mjs build/extension
+      - name: Package extension
+        working-directory: build/extension
+        run: zip -r "$RUNNER_TEMP/overlay-trans-extension.zip" .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: overlay-trans-extension
+          path: ${{ runner.temp }}/overlay-trans-extension.zip
+          if-no-files-found: error
+      - name: Submit for staged publishing
+        if: github.event_name == 'push' || inputs.submit_for_review
+        env:
+          CWS_PUBLISHER_ID: ${{ vars.CWS_PUBLISHER_ID }}
+          CWS_ITEM_ID: ${{ vars.CWS_ITEM_ID }}
+          CWS_CLIENT_ID: ${{ secrets.CWS_CLIENT_ID }}
+          CWS_CLIENT_SECRET: ${{ secrets.CWS_CLIENT_SECRET }}
+          CWS_REFRESH_TOKEN: ${{ secrets.CWS_REFRESH_TOKEN }}
+        run: node src/overlaytrans/command/extension/store/Submit.mjs "$RUNNER_TEMP/overlay-trans-extension.zip" build/extension/manifest.json

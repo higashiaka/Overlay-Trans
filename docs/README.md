@@ -12,6 +12,8 @@
 ## 2.0.0 출시
 
 - [출시 범위와 단계별 완료 조건](release-2.0.0.md)
+- [Chrome 웹 스토어 게시](chrome-web-store.md)
+- [개인정보처리방침](privacy.md)
 - [이슈 #77~#80 정리](release-2.0.0-issues.md)
 - [2026-12-22 초기 검증 기록](release-2.0.0-validation.md)
 

@@ -18,5 +18,8 @@ add_custom_target(overlaytrans_extension ALL
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_CURRENT_SOURCE_DIR}/Viewer.html" "${extension_output}/viewer.html"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_CURRENT_SOURCE_DIR}/Viewer.mjs" "${extension_output}/viewer.mjs"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_CURRENT_SOURCE_DIR}/Viewer.css" "${extension_output}/viewer.css"
+    COMMAND ${CMAKE_COMMAND} -E make_directory "${extension_output}/icons"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_CURRENT_SOURCE_DIR}/icons/16.png"
+        "${CMAKE_CURRENT_SOURCE_DIR}/icons/48.png" "${CMAKE_CURRENT_SOURCE_DIR}/icons/128.png" "${extension_output}/icons"
     VERBATIM
 )
