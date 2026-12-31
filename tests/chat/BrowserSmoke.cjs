@@ -39,7 +39,7 @@ const path = require("node:path");
         document.body.style.minHeight = "1800px";
         window.batches = [];
         window.listeners = [];
-        window.chrome.runtime = {
+        window.chrome.runtime = { id: "test",
           onMessage: { addListener: fn => listeners.push(fn) },
           sendMessage: async m => { batches.push(m.batch); return {}; },
         };
