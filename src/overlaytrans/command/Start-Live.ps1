@@ -26,8 +26,8 @@ if ($Configure -or $ReviewWithChat) {
     for ($i = 0; $i -lt $models.Count; $i++) { Write-Host "[$i] $($models[$i].Name)" }
     if ($ReviewWithChat) {
         $mode = 'review'
-        $selected = $models | Where-Object Name -eq 'ggml-kotoba-whisper-v2.0-q5_0.bin'
-        if (!$selected) { throw 'Kotoba model missing.' }
+        $selected = $models | Where-Object Name -eq 'ggml-large-v3-turbo-q5_0.bin'
+        if (!$selected) { throw 'ggml-large-v3-turbo-q5_0.bin is missing from the models directory.' }
         $extra = @($selected.FullName,'60')
     } else {
         $index = Read-Host 'Whisper model number'
