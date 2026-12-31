@@ -1,10 +1,13 @@
 # Overlay-Trans
 
-Windows C++20 서버와 Chrome MV3 확장으로 방송 탭의 음성을 번역합니다. 음성 인식은 로컬에서 실행합니다. Node.js 22 이상과 Whisper 모델을 준비하고 Start-Live.cmd를 실행합니다. 확장에서 본인의 API를 연결해 DeepL 단독, LLM 단독 또는 DeepL 초안과 LLM 보정을 선택할 수 있습니다. 자막은 기본적으로 방송 영상 안에 표시합니다.
+Windows C++20 서버와 Chrome MV3 확장으로 방송 탭의 음성을 번역합니다. 음성 인식은 PC에서 Whisper로 실행하고 번역은 외부 API를 사용합니다. 외부 API를 적극적으로 활용해 자막 지연을 줄이고 번역 품질을 높이는 것이 목표입니다. Node.js 22 이상과 Whisper 모델을 준비하고 Start-Live.cmd를 실행합니다. 확장에서 본인의 API를 연결해 DeepL 단독, LLM 단독 또는 DeepL 초안과 LLM 보정을 선택할 수 있습니다. 자막은 기본적으로 방송 영상 안에 표시합니다.
 
 - [실시간 자막 실행 및 개인정보 안내](docs/live.md)
 - [빌드, 파일 입력 및 SRT 내보내기](docs/reimplementation.md)
-- [실행 단계와 측정 결과](docs/validation-live.md)
+- [성능 보고서](docs/live-performance.md)
+- [구현 단계별 검증 기록](docs/validation-live.md)
+- [2.0.0 출시 기준](docs/release-2.0.0.md)
+- [전체 문서 목록](docs/README.md)
 
 기존 구현은 `legacy/`에 보관합니다. 요구사항과 동작을 파악할 때만 참고하며, 기존 코드를 복사하거나 새 구현에서 import·링크·빌드하지 않습니다.
 

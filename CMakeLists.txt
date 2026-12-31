@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(OverlayTrans VERSION 0.1.0 LANGUAGES C CXX)
+project(OverlayTrans VERSION 0.5.4 LANGUAGES C CXX)
 add_subdirectory(src/overlaytrans/command/extension)
 
 option(OVERLAYTRANS_ENABLE_SPEECH "Build speech recognition with whisper.cpp" ON)

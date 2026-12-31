@@ -1,4 +1,6 @@
-# 2.0.0 준비 검증 기록
+# 2026-12-22 초기 검증 기록
+
+> 실시간 기능을 구현하기 전의 기록이다. 아래의 미구현·미검증 판정은 당시 기준이며 현재 상태는 [출시 기준](release-2.0.0.md)에 있다. 이후 제거된 번역 모델과 그 테스트의 세부 내용은 제외했으므로 테스트 합계가 표의 항목 수보다 많다. 마지막 재실행 절차는 현재 빌드에 맞게 갱신했다.
 
 기록일: 2026-12-22 (Asia/Seoul). 검사 대상 `4c93071d5d7ec0dc8072b7005f38c24031530c3f`, 브랜치 `prep/2.0.0-release`.
 
@@ -8,7 +10,7 @@
 
 시작 시 `dev...origin/dev`이며 추적·미추적 사용자 변경은 없었다. `git fetch origin dev` 성공 후 `git rev-list --left-right --count dev...origin/dev`는 `0 0`이었다. 따라서 dev를 갱신하지 않고 독립 브랜치를 만들었다. 기존 파일과 로컬 자료를 삭제하거나 stash하지 않았다.
 
-Windows 10 Education 10.0.19045 x64, Intel Core i7-9700 8코어/8논리 CPU, Node.js v24.18.0, Python 3.11.9 환경이다. PATH에서 CMake·CTest·MSVC `cl`·Ninja·clang++를 발견하지 못했다. 일반 CMake/Visual Studio 설치 경로와 Python cmake 패키지도 확인되지 않았다. 저장소 및 확인한 사용자 Hugging Face 캐시·Downloads·`.local`에서 실제 테스트용 Whisper/GGUF 모델을 발견하지 못했다. 시스템 전체에 모델이나 도구가 없다고 단정하지 않는다.
+Windows 10 Education 10.0.19045 x64, Intel Core i7-9700 8코어/8논리 CPU, Node.js v24.18.0, Python 3.11.9 환경이다. PATH에서 CMake·CTest·MSVC `cl`·Ninja·clang++를 발견하지 못했다. 일반 CMake/Visual Studio 설치 경로와 Python cmake 패키지도 확인되지 않았다. 저장소 및 확인한 사용자 Hugging Face 캐시·Downloads·`.local`에서 실제 테스트용 모델을 발견하지 못했다. 시스템 전체에 모델이나 도구가 없다고 단정하지 않는다.
 
 ## 최초 실행 결과 (보완 전)
 
@@ -51,20 +53,19 @@ Start-Process -FilePath ./out/release-2.0.0/tools/vs_buildtools.exe -ArgumentLis
 
 구성 요소는 C++ Build Tools workload, MSVC v143 x64/x86, C++ CMake 도구, Windows SDK 26100이다. ID는 [Microsoft 공식 구성 요소 목록](https://learn.microsoft.com/en-us/visualstudio/install/workload-component-id-vs-build-tools?view=vs-2022)을 확인했다. 설치 후에는 `vswhere -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`와 설치에 포함된 CMake 절대 경로로 검증한다. 기존 legacy 설정·캐시·배포 작업은 사용하지 않는다.
 
-로컬 모델 검색에서도 Whisper/GGUF를 발견하지 못해 승인 후 아래 테스트 모델만 `out/release-2.0.0/models/`에 다운로드했다. 전체 시스템에 모델이 없다고 단정하지 않는다. 모델은 Git 추적 대상이 아니다.
+저장된 모델을 찾지 못해 승인 후 아래 테스트 모델만 `out/release-2.0.0/models/`에 다운로드했다. 전체 시스템에 모델이 없다고 단정하지 않는다. 모델은 Git 추적 대상이 아니다.
 
 | 모델 | 출처·라이선스 | 기대 SHA256 |
 | --- | --- | --- |
 | `ggml-tiny.en-q5_1.bin` | [ggerganov/whisper.cpp](https://huggingface.co/ggerganov/whisper.cpp/blob/main/ggml-tiny.en-q5_1.bin), MIT | `c77c5766f1cef09b6b7d47f21b546cbddd4157886b3b5d6d4f709e91e66c7c2b` |
-| `qwen2.5-0.5b-instruct-q4_k_m.gguf` | [Qwen 공식 GGUF](https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/blob/main/qwen2.5-0.5b-instruct-q4_k_m.gguf), Apache-2.0 | `74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db` |
 
-Whisper는 32,166,155바이트, Qwen은 491,400,032바이트이며 두 파일 모두 위 공식 SHA256과 일치했다. Qwen 첫 다운로드는 curl 오류 56(Schannel 전송 중단)으로 불완전했으며 해시 불일치를 확인하여 테스트에 사용하지 않았다. `curl -C -`로 이어받아 종료 코드 0과 전체 파일 해시 일치를 확인했다. 연결 smoke 결과를 일본어 정확도나 실시간 CPU 성능으로 해석하지 않는다.
+Whisper는 32,166,155바이트이며 위 공식 SHA256과 일치했다. 연결 smoke 결과를 일본어 정확도나 실시간 CPU 성능으로 해석하지 않는다.
 
 ### 설치 완료와 CMake 차단 원인 조사
 
 - VS 2022 Build Tools 17.14.47 (`17.14.38010.16`) 설치를 마쳤다. 설치 프로그램 종료 코드는 `3010`(설치 성공·재부팅 필요)이었다. 재부팅은 수행하지 않았다. 설치 직후 vswhere의 `isComplete=true`, `isLaunchable=true`, `isRebootRequired=false`도 확인했다. 두 정보가 다르므로 재부팅 필요 상태가 완전히 해소됐다고 간주하지 않는다.
 - MSVC `19.44.35230.0`, 도구 폴더 `14.44.35207`, Windows SDK `10.0.26100.0`, CMake `3.31.6-msvc6`, Ninja `1.12.1`을 확인했다. CMake의 `--version`과 간단한 자식 프로세스 실행은 성공했다. 전역 PATH를 수정하지 않고 절대 경로/개발자 환경을 사용했다.
-- 음성 인식·번역·서버·테스트를 모두 ON으로 두고 두 모델의 실제 절대 경로를 지정하여 `out/release-2.0.0/native/`에 VS x64 구성을 시도했다. MSVC C/C++ 식별까지 성공한 뒤 CMake가 `-1073740791` (`0xC0000409`)로 비정상 종료했다. 정상적인 configure/generate 완료가 아니며 통합 빌드 성공으로 볼 수 없다.
+- 음성 인식·번역·서버·테스트를 모두 ON으로 두고 모델의 실제 절대 경로를 지정하여 `out/release-2.0.0/native/`에 VS x64 구성을 시도했다. MSVC C/C++ 식별까지 성공한 뒤 CMake가 `-1073740791` (`0xC0000409`)로 비정상 종료했다. 정상적인 configure/generate 완료가 아니며 통합 빌드 성공으로 볼 수 없다.
 - `VSLANG=1033`의 새 `native-en/`, Kitware 공식 CMake `3.31.6`의 새 `native-upstream/`, 개발자 환경의 Ninja 구성도 비정상 종료했다. VS 빌드와 Ninja 생성기 모두 성공하지 못했다.
 - 추가 CMake는 [Kitware 공식 v3.31.6 배포물](https://github.com/Kitware/CMake/releases/tag/v3.31.6)의 Windows x64 ZIP이며 [공식 SHA256 목록](https://github.com/Kitware/CMake/releases/download/v3.31.6/cmake-3.31.6-SHA-256.txt)과 `d163cd3ab4959b0a53fa8988f2ddbd2e6c501658201e6a154386bad9dbe4f836` 일치를 확인했다. `out/release-2.0.0/tools/`에만 풀었으며 시스템에 별도 CMake를 중복 설치하지 않았다. 압축 해제 완료 전 실행한 1회는 `CMAKE_ROOT` 부재로 종료 코드 1이었고, 해제 완료 후의 정상 배치에서도 원래 비정상 종료가 재현됐다.
 - `C:/Temp/overlaytrans-toolchain-probe-4c93071/`에 `cmake_minimum_required`와 `project(... LANGUAGES C CXX)`만 둔 최소 프로젝트를 만들어 재현했다. ASCII 소스·빌드 경로의 VS 생성기, VsDevCmd를 직접 호출한 Ninja, 명시적 linker/lib/mt 경로에서도 같은 비정상 종료였다. 사용자 프로젝트 코드와 한글 저장소 경로만으로 발생하는 오류라는 근거는 없다.
@@ -112,7 +113,7 @@ node --test tests/network/extension/SubtitleClientTests.mjs tests/subtitle/exten
 
 ## 재부팅 후 재검증
 
-Windows 마지막 부팅 시각은 2026-12-22 13:50:11 KST였다. 기존 변경과 출시 문서를 다시 읽고, 수정 전 문서 4개의 사본을 `out/release-2.0.0/documents-before-post-reboot/`에 보존했다. 새 사용자 파일 `docs/prompt.txt`는 수정하지 않았으며 SHA256이 작업 전후 동일함을 확인했다. 두 모델의 SHA256도 다시 확인했다.
+Windows 마지막 부팅 시각은 2026-12-22 13:50:11 KST였다. 기존 변경과 출시 문서를 다시 읽고, 수정 전 문서 4개의 사본을 `out/release-2.0.0/documents-before-post-reboot/`에 보존했다. 새 사용자 파일 `docs/prompt.txt`는 수정하지 않았으며 SHA256이 작업 전후 동일함을 확인했다. 모델의 SHA256도 다시 확인했다.
 
 ### CMake 충돌 진단과 실행 경로 제한
 
@@ -130,7 +131,7 @@ Microsoft 서명을 확인한 [Sysinternals ProcDump](https://learn.microsoft.co
 
 VS 동봉 CMake `3.31.6-msvc6`, Visual Studio 2022 x64 생성기, MSVC `19.44.35230.0`, Windows SDK `10.0.26100.0`으로 configure/generate **종료 코드 0**, `--config Release --parallel 4` 전체 빌드 **종료 코드 0**을 확인했다. 음성 인식·번역·서버·BUILD_TESTING은 모두 ON, CUDA와 Vulkan은 OFF였다. 앱·테스트 실행 파일 6개의 PE Machine `0x8664`(AMD64)를 확인했다. 확장도 CMake target이 조립했으며 출력 7개 파일이 원본과 일치했다.
 
-현재 CMake에 고정된 새 upstream whisper.cpp v1.8.2, llama.cpp b6666, cpp-httplib v0.70.0만 다운로드·빌드했다. legacy 소스·캐시·라이브러리를 사용하지 않았다. 소스·테스트·CMake 수정은 필요하지 않았다.
+현재 CMake에 고정된 새 upstream whisper.cpp v1.8.2와 cpp-httplib v0.70.0을 다운로드·빌드했다. legacy 소스·캐시·라이브러리를 사용하지 않았다. 소스·테스트·CMake 수정은 필요하지 않았다.
 
 구성 중 C++ ABI 탐색 1회는 `link.write.1.tlog` 공유 위반(MSB6003)으로 실패했으나, 후속 실제 컴파일러 확인은 성공했고 configure/generate 및 최종 앱 링크까지 성공했다. 이 일시적인 탐색 실패도 구성 로그에 보존했다. pthread 탐색 실패는 Windows Threads 검사에서 `Found Threads: TRUE`로 종료됐다. upstream의 CMake 호환성 폐기 예정 경고, ccache 부재, 숫자 형변환 경고는 남아 있다. 경고 없는 빌드라고 주장하지 않는다.
 
@@ -144,11 +145,8 @@ CTest `-N`에서 기대한 **9개가 모두 등록**됐음을 확인한 뒤 전�
 | `network.subtitle_server` | 통과. 실제 서버 인증·Host·JSON·헤더 | 0.46초 |
 | `audio.wav_input` | 통과 | 0.02초 |
 | `subtitle.srt` | 통과 | 0.02초 |
-| `translation.input_validation` | 통과 | 0.05초 |
-| `translation.generation_smoke` | 실제 Qwen 모델 통과, 출력 `안녕하세요.` | 0.63초 |
 | `speech.input_validation` | 통과 | 0.02초 |
 | `speech.recognition_smoke` | 실제 Whisper 모델 통과, JFK 출력에 `fellow Americans` 포함 | 1.15초 |
-| `subtitle.pipeline_smoke` | 실제 두 모델로 앞 3초 WAV→원문/한국어 번역→SRT, 실패 시 기존 파일 보존 검사 통과 | 1.91초 |
 
 전체 실제 시간은 **4.81초**, integration 라벨 3개 합산은 **3.69초**였다. 위 시간은 짧은 연결 검사의 CTest 경과 시간이며, 모델 warm/cold 통제·대표 방송 데이터·반복 측정·p50/p95를 갖춘 CPU 성능 평가가 아니다. GPU 필수 여부를 결정하는 근거로 사용하지 않는다. 모델 생성 출력과 확장 skip 수는 잘릴 수 있는 JUnit 출력만이 아니라 전체 `Testing/Temporary/LastTest.log`에서도 확인했다. 테스트가 시작한 앱·서버 프로세스는 종료됐다.
 
@@ -168,11 +166,11 @@ CTest `-N`에서 기대한 **9개가 모두 등록**됐음을 확인한 뒤 전�
 
 ## 검증된 빌드·테스트 재실행 방법
 
-현재 설치된 도구와 해시 확인한 모델을 사용하는 명령이다. 먼저 원래 저장소 루트에서 실행한다. 정션 경로가 이미 있으면 대상이 현재 작업 트리와 같은지 확인하며, 다른 디렉터리를 덮어쓰지 않는다. 모델·빌드 캐시·로그는 Git에 넣지 않는다.
+현재 CMake 옵션 기준이며 도구 경로는 설치 위치에 맞게 바꾼다. 먼저 원래 저장소 루트에서 실행한다. 정션 경로가 이미 있으면 대상이 현재 작업 트리와 같은지 확인하며, 다른 디렉터리를 덮어쓰지 않는다. 모델·빌드 캐시·로그는 Git에 넣지 않는다.
 
 ```powershell
 $workspace = (Get-Location).Path
-$alias = 'C:/Temp/overlaytrans-release-4c93071-workspace'
+$alias = 'C:/ot'
 if (-not (Test-Path -LiteralPath $alias)) {
     New-Item -ItemType Junction -Path $alias -Target $workspace | Out-Null
 } else {
@@ -184,18 +182,20 @@ if (-not (Test-Path -LiteralPath $alias)) {
 Set-Location -LiteralPath $alias
 $cmake = 'C:/Program Files (x86)/Microsoft Visual Studio/2022/BuildTools/Common7/IDE/CommonExtensions/Microsoft/CMake/CMake/bin/cmake.exe'
 $ctest = Join-Path (Split-Path $cmake) 'ctest.exe'
-& $cmake -S . -B out/release-2.0.0/post-reboot-ascii -G 'Visual Studio 17 2022' -A x64 -DBUILD_TESTING=ON -DOVERLAYTRANS_ENABLE_SPEECH=ON -DOVERLAYTRANS_ENABLE_TRANSLATION=ON -DOVERLAYTRANS_ENABLE_SERVER=ON "-DOVERLAYTRANS_TEST_SPEECH_MODEL=$alias/out/release-2.0.0/models/ggml-tiny.en-q5_1.bin" "-DOVERLAYTRANS_TEST_TRANSLATION_MODEL=$alias/out/release-2.0.0/models/qwen2.5-0.5b-instruct-q4_k_m.gguf"
+$model = "$alias/core/models/ggml-base.bin"
+$wav = "$alias/path/to/japanese-16khz-mono.wav"
+& $cmake -S . -B out/release-check -G 'Visual Studio 17 2022' -A x64 -DBUILD_TESTING=ON "-DOVERLAYTRANS_TEST_SPEECH_MODEL=$model" "-DOVERLAYTRANS_TAB_WHISPER=$model" "-DOVERLAYTRANS_TAB_WAV=$wav"
 if ($LASTEXITCODE -ne 0) { throw 'Configure failed' }
-& $cmake --build out/release-2.0.0/post-reboot-ascii --config Release --parallel 4
+& $cmake --build out/release-check --config Release --parallel 4
 if ($LASTEXITCODE -ne 0) { throw 'Build failed' }
-& $ctest --test-dir out/release-2.0.0/post-reboot-ascii -C Release -N
+& $ctest --test-dir out/release-check -C Release -N
 if ($LASTEXITCODE -ne 0) { throw 'Test listing failed' }
-& $ctest --test-dir out/release-2.0.0/post-reboot-ascii -C Release --output-on-failure
+& $ctest --test-dir out/release-check -C Release --output-on-failure
 if ($LASTEXITCODE -ne 0) { throw 'Tests failed' }
 ```
 
 각 명령이 실패하면 후속 명령의 성공으로 덮지 말고 실패한 단계를 기록한다.
 
-기대하는 CTest는 `audio.wav_input`, `subtitle.srt`, `speech.input_validation`, `translation.input_validation`, `browser.extension`, `network.subtitle_server`, `speech.recognition_smoke`, `translation.generation_smoke`, `subtitle.pipeline_smoke`의 9개다. 모델 옵션·Python·Node 누락으로 테스트가 등록되지 않을 수 있으므로 `-N` 목록과 skip을 확인한다. integration 3개가 실제로 실행되어야 모델 연결 검증 완료다. 네이티브 helper 연동도 skip이 없어야 한다.
+모델·WAV·Python·Node를 모두 준비하면 CTest 19개가 등록된다. 브라우저 테스트에는 `playwright-core`와 Chromium이 필요하며 Node가 모듈을 찾도록 `NODE_PATH`를 지정할 수 있다. 누락된 항목이 있으면 테스트가 등록되지 않을 수 있으므로 `-N` 목록을 먼저 확인한다. 통합 테스트는 창을 띄우거나 소리를 낼 수 있다.
 
-실제 모델 테스트는 영어 JFK 인식, Hello의 한국어 번역, JFK 앞 3초의 SRT 생성/실패 시 기존 파일 보존만 확인한다. 일본어 방송 품질·CPU 처리량·브라우저 E2E는 별도다. 단계 1~4 구현 후 두 브라우저에서 탭 PCM부터 자동 표시까지 실제로 실행하고, 사이트·브라우저 버전·입력 자료·지연·종료/복구 결과를 표로 추가한다. DRM/캡처 제한은 지원 제한으로 명시한다.
+이 테스트는 실제 외부 API 응답, 일본어 방송 품질, 장시간 안정성을 검증하지 않는다. 별도로 확인하고 결과를 [출시 기준](release-2.0.0.md)에 반영한다.

@@ -1,6 +1,6 @@
 # 실시간 번역 검증 기록
 
-기존 [Phase 1 결과](phase1.md) 이후 개발분을 기록한다. 최종 Windows x64 Release 빌드는 out/live에 구성했다. 기존 out/rewrite, out/gpu-api의 upstream 소스 캐시를 사용했다. legacy 의존성과 배포 설정은 사용하지 않았다. 사용 방법은 [실시간 안내](live.md)를 참고한다.
+[실시간 처리 구조](phase1.md) 구현 이후의 개발 단계를 기록한다. 각 수치는 해당 단계를 검증한 시점의 결과이며 최신 상태는 [성능 보고서](live-performance.md)와 [출시 기준](release-2.0.0.md)에 있다. 최종 Windows x64 Release 빌드는 out/live에 구성했다. 기존 out/rewrite, out/gpu-api의 upstream 소스 캐시를 사용했다. legacy 의존성과 배포 설정은 사용하지 않았다. 사용 방법은 [실시간 안내](live.md)를 참고한다.
 
 ## Phase 2 · 음성 처리
 
@@ -50,7 +50,7 @@ Python 3와 FFmpeg가 필요하다. FFmpeg가 PATH에 없으면 --ffmpeg로 실�
 
 기존 WinHTTP를 전용 번역 스레드에서 사용하며 제공자별 연결 핸들을 유지한다. 503은 200ms 후 한 번 재시도하며 429, 456과 반복 503은 휴지기를 적용한다. 시작한 동기 요청은 취소 시 응답을 무시한다. 서버 종료 시의 완전한 네트워크 취소와 병렬 LLM 수행은 미구현이다.
 
-DeepL 초안, [OpenAI 구조화 출력](https://developers.openai.com/api/docs/guides/structured-outputs), 문맥·용어 사전 및 응답 검사를 연결했다. 테스트는 모의 제공자로 정상, 잘못된 ID, 거절·실패, 이전 기록, 필터링, 표시 모드 및 원문 전환을 검증했다. 키가 설정되지 않아 실제 요청과 품질·청구액은 확인하지 않았다.
+DeepL 초안, [OpenAI 구조화 출력](https://developers.openai.com/api/docs/guides/structured-outputs), 문맥·용어 사전 및 응답 검사를 연결했다. 테스트는 모의 제공자로 정상, 잘못된 ID, 거절·실패, 이전 기록, 필터링, 표시 모드 및 원문 전환을 검증했다. 당시에는 키가 없어 실제 요청을 확인하지 못했다. 이후 2026-12-31 방송 세션에서 DeepL 초안 277건을 받았고 발화 종료부터 초안 전달까지 최근 256건 평균은 1343ms, P95는 1401ms였다. 같은 세션의 LLM 보정 272건은 모두 실패해 초안을 유지했다. 사용 한도 초과로 추정하며 재확인이 필요하다. 번역 품질과 청구액은 아직 평가하지 않았다.
 
 ```powershell
 ./out/live/translation_compare.exe tests/translation/Comparison.jsonl
@@ -69,37 +69,18 @@ node tests/chat/BrowserSmoke.cjs out/live
 선택 테스트는 playwright-core와 해당 Chromium 설치가 필요하다. 실제 MV3 팝업의 네트워크 모듈과 C++ 테스트 서버를 사용한다. 브라우저 안의 두 플랫폼 DOM은 로컬 모사이며 콘텐츠 메시지와 인식·번역을 대체한다. 작성자 제외, 채팅 전달, 초안·보정 순서와 Shadow DOM 출력을 검증했다. 이와 별도로 아래 시험은 격리된 Chromium에서 확장 액션을 실행하고 실제 탭에서 로컬 WAV를 재생한다. 확장 권한, tabCapture, Offscreen Document, AudioWorklet, 실제 모델 서버, 자막 렌더링, 전체 화면 진입과 복귀, 캡처 종료까지 확인한다. 공개 방송 사이트의 현행 DOM이나 방송 음질은 이 시험으로 검증할 수 없다.
 
 ```powershell
-node tests/command/extension/TabCapture.cjs out/live core/models/ggml-base.bin core/models/gemma-3-1b-it-Q4_K_M.gguf build/issue77-ninja/japanese-speech.wav
+node tests/command/extension/TabCapture.cjs out/live core/models/ggml-base.bin path/to/japanese-16khz-mono.wav out/live/extension
 ```
 
-Playwright의 기본 음소거 옵션을 해제하므로 시험 중 소리가 날 수 있다. 새 테스트 프로필에만 확장 액션 자동화 옵션을 사용한다. CMake에서 OVERLAYTRANS_TAB_WHISPER, OVERLAYTRANS_TAB_GGUF, OVERLAYTRANS_TAB_WAV 세 경로를 지정하면 browser.real_tab_capture가 등록된다. 실행 시 Node에서 playwright-core를 로드할 수 있어야 한다.
-
-같은 6초 일본어 WAV를 실제 탭에 재생했을 때 패키지의 Small + Gemma 3 4B Overlay는 5.469초, Large V3 Turbo Q5_0 + 같은 4B는 6.491초에 첫 자막을 표시했다. 각 1회로 재생 시작부터 첫 DOM 표시까지 측정했다. 발화 종료부터 센 값이 아니며 입력의 무음 구간을 포함한다.
-
-초기 Gemma 1B가 첫 발화를 다른 언어로 출력했다. 일본어 문장 8개에서 기존 한글 포함 응답은 5개, 첫 결과에 한글이 없을 때 한 번 더 생성하는 변경 후에는 8개였다. 의미가 잘못된 번역도 있었으며 한글 포함 여부는 품질 점수가 아니다. 아래 40건의 속도 표는 이 재시도를 추가하기 전의 비교다.
+Playwright의 기본 음소거 옵션을 해제하므로 시험 중 소리가 날 수 있다. 새 테스트 프로필에만 확장 액션 자동화 옵션을 사용한다. CMake에서 OVERLAYTRANS_TAB_WHISPER, OVERLAYTRANS_TAB_WAV 두 경로를 지정하면 browser.real_tab_capture가 등록된다. 실행 시 Node에서 playwright-core를 로드할 수 있어야 한다.
 
 ## Phase 6 · Hailo-8
 
 `tests/speech/HailoReadiness.ps1`에서 인식된 정상 장치 0개, CLI 없음, HEF 0개였다. [Hailo 공식 예제](https://github.com/hailo-ai/hailo-apps/blob/main/hailo_apps/python/standalone_apps/speech_recognition/whisper_pipeline.py)는 인코더·디코더와 호스트 전처리를 함께 사용한다. 현재 Windows에서 일본어 가중치, 텐서 형상, 드라이버와 SDK 조합을 검증할 수 없어 Hailo 추론 및 하이브리드 백엔드는 구현하지 않았다. CPU와 Vulkan에는 관련 종속성이 없다.
 
-## Phase 7 · 로컬 성능과 패키징
+## Phase 7 · 패키징
 
-Base Vulkan + Gemma 3 1B Q4_K_M CPU로 아래 실험을 로컬 번역 컨텍스트 재사용 전후 각각 실행했다. 재사용 시 발화마다 토큰 기억을 제거하고 물리 배치 크기를 128로 조정했다. 각 실행에서 확정 40개 수신, 누락·만료·예외 0개였다.
-
-```powershell
-python tests/network/LiveBenchmark.py out/live/overlaytrans.exe core/models/ggml-base.bin core/models/gemma-3-1b-it-Q4_K_M.gguf build/issue77-ninja/japanese-speech.wav --repeat 20 --drain 5
-```
-
-| 항목 | 이전 평균 | 변경 후 평균 | 변경 후 P50 | P95 | P99 |
-|---|---:|---:|---:|---:|---:|
-| STT ms | 114.1 | 114.4 | 114.0 | 118.1 | 118.9 |
-| 번역 ms | 338.2 | 259.6 | 270.0 | 287.7 | 393.0 |
-| 시작 기준 ms | 2413 | 2335 | 1889 | 2914 | 3008 |
-| 종료 기준 ms | 1008 | 931 | 900 | 1011 | 1089 |
-
-10초 간격 프로세스 표본에서 작업 집합은 이전 905~965 MiB, 변경 후 959~961 MiB였다. 전용 메모리는 이전 897~1831 MiB, 변경 후 1438~1441 MiB였다. 재사용으로 대기 중에도 더 많은 메모리를 유지한다. 각 실험은 약 135초로 수 시간 안정성을 입증하지 않는다. 처리 시간이 짧은 음성 한 개의 반복 결과이므로 실제 방송에 일반화하지 않는다.
-
-실제 탭 캡처를 포함한 전체 CTest 11건과 별도 음성·번역 비활성 서버 빌드의 CTest 6건이 통과했다. 패키지에서 실제 SRT 생성과 15배속 큐 시험 8건의 순서 보존도 검증했다.
+당시 전체 CTest와 음성·번역 비활성 서버 빌드의 CTest가 통과했고, 패키지에서 실제 SRT 생성을 확인했다. 현재 테스트 결과는 [출시 기준](release-2.0.0.md)에 있다.
 
 ```powershell
 cmake --build out/live --config Release
