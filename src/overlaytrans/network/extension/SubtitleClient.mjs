@@ -157,7 +157,8 @@ export function warningText(warning) {
   const reason = warning.startsWith("stt_failed") ? "음성 인식 실패" :
     warning.startsWith("deepl_failed") ? "DeepL 번역 실패" :
     warning.startsWith("llm_failed") ? "외부 LLM 번역 실패" +
-      (Object.hasOwn(llmFailures, cause ?? "") ? ": " + llmFailures[cause] : "") : "자막 지연 또는 누락";
+      (Object.hasOwn(llmFailures, cause ?? "") ? ": " + llmFailures[cause] : "") :
+    cause === "slow_stt" ? "음성 인식이 방송보다 느림: 장치에서 Vulkan을 선택하거나 더 작은 음성 모델을 쓰세요" : "자막 지연 또는 누락";
   return reason + (range ? ` (${range[1]}~${range[2]}ms)` : "");
 }
 

@@ -181,6 +181,28 @@ void expireAndFail() {
 }
 }
 
+// Recognition slower than speech must still deliver some captions instead of expiring all of them.
+void slowRecognition() {
+    LivePipeline pipeline([](auto) { std::this_thread::sleep_for(200ms); return "ja"; },
+        [](const auto&) { return "ko"; }, false, 300ms);
+    check(pipeline.start("slow"));
+    int delivered = 0;
+    bool explained = false;
+    const auto collect = [&](const FrameResult& result) {
+        delivered += result.cue.has_value();
+        explained |= result.warning.starts_with("expired") && result.warning.ends_with("reason=slow_stt");
+    };
+    for (int i = 0; i < 15; ++i) {
+        collect(utterance(pipeline, "slow"));
+        for (int n = 0; n < 12; ++n) {
+            std::this_thread::sleep_for(10ms);
+            collect(pipeline.push("slow", silence).value());
+        }
+    }
+    std::cout << "slow_recognition_delivered=" << delivered << std::endl;
+    check(explained && delivered >= 4);
+}
+
 void speechOnlyAndCloud() {
     using overlaytrans::network::LiveEngines;
     LivePipeline pipeline({}, {}, false);
@@ -341,8 +363,42 @@ void delayedReview() {
         LivePipeline::Clock::now() - start).count() << std::endl;
     auto ready = history.get_future();
     check(ready.wait_for(6s) == std::future_status::ready && ready.get());
+    // The first review finished after the second draft and still reaches the previous line.
+    auto late = poll(pipeline, "delay").cue.value();
+    check(late.final && late.segment == 1 && late.text.translation == "first");
     auto final = poll(pipeline, "delay").cue.value();
     check(final.final && final.segment == 2 && final.text.translation == "second");
+    const auto stats = pipeline.metrics("delay").value();
+    check(stats.find("\"stale\":0,\"late\":1") != stats.npos);
+}
+
+// Only the utterance displayed just before the current one can be updated.
+void lateReview() {
+    std::promise<void> release, started;
+    auto gate = release.get_future();
+    int n = 0;
+    LivePipeline pipeline([&](auto) { return std::to_string(++n); }, {}, false);
+    auto engines = std::make_shared<overlaytrans::network::LiveEngines>();
+    engines->provider = "llm";
+    engines->recognize = [&](auto) { return std::to_string(++n); };
+    engines->refine = [&](const auto& r) {
+        if (r.segment == 1) { started.set_value(); gate.wait_for(5s); }
+        return overlaytrans::translation::Refinement{"reviewed" + std::to_string(r.segment)};
+    };
+    check(pipeline.start("late", "hybrid", engines));
+    for (unsigned i = 1; i <= 3; ++i) {
+        utterance(pipeline, "late");
+        auto cue = poll(pipeline, "late").cue.value();
+        check(!cue.final && cue.segment == i && cue.engine == "original");
+        if (i == 1) started.get_future().wait();
+    }
+    release.set_value();
+    for (unsigned i = 2; i <= 3; ++i) {
+        auto cue = poll(pipeline, "late").cue.value();
+        check(cue.final && cue.segment == i && cue.text.translation == "reviewed" + std::to_string(i));
+    }
+    const auto stats = pipeline.metrics("late").value();
+    check(stats.find("\"stale\":1,\"late\":1") != stats.npos);
 }
 
 void streamingReview() {
@@ -447,6 +503,8 @@ int main() {
     repetitionGuard();
     continuousSpeech();
     delayedReview();
+    lateReview();
+    slowRecognition();
     speechOnlyAndCloud();
     overlaytrans::audio::SpeechBuffer speech;
     auto frame = silence;

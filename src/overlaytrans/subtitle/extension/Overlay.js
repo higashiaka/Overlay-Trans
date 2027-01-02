@@ -7,6 +7,7 @@
   const reading = new globalThis.OverlayTransReading();
   let sessionId;
   let latest;
+  let expiresAt;
   let preferences = {};
   const range = (value, low, high, fallback) =>
     Number.isFinite(value) && value >= low && value <= high ? value : fallback;
@@ -90,44 +91,12 @@
     overlay?.remove();
     overlay = undefined;
   }
-  document.addEventListener?.("fullscreenchange", mount);
-  document.addEventListener?.("scroll", refresh, true);
-  globalThis.addEventListener?.("resize", refresh);
-  chrome.runtime.onMessage.addListener((message, sender, respond) => {
-    if (message.type === "overlaytrans.begin") {
-      remove();
-      latest = undefined;
-      reading.reset();
-      sessionId = message.sessionId;
-      preferences = message.options ?? {};
-      respond({ ok: true });
-      return;
-    }
-    if (message.type !== "overlaytrans.show" && message.type !== "overlaytrans.hide") return;
-    if (message.sessionId && message.sessionId !== sessionId) {
-      respond({ ok: true });
-      return;
-    }
-    if (message.type === "overlaytrans.hide" && message.sessionId) sessionId = undefined;
-    if (message.sessionId && message.cue?.segment_id) {
-      const next = message.cue;
-      if (latest && (next.segment_id < latest.segment_id ||
-          (next.segment_id === latest.segment_id &&
-           (latest.status === "final" || next.revision <= latest.revision)))) {
-        respond({ ok: true });
-        return;
-      }
-      latest = next;
-    }
+  function draw(cue, visible, live) {
     remove();
-    if (message.type === "overlaytrans.hide") { reading.reset(); respond({ ok: true }); return; }
-    const cue = message.cue;
-    if (!cue || typeof cue.source !== "string" || typeof cue.translation !== "string") return;
-    const visible = reading.present(cue);
     overlay = document.createElement("div");
     overlay.id = "overlaytrans-subtitle";
     overlay.style.cssText = "all:initial;position:fixed;left:10%;right:10%;bottom:6%;z-index:2147483647;pointer-events:none;";
-    const options = message.sessionId ? preferences : {};
+    const options = live ? preferences : {};
     followPlayer = options.siteMode !== "audio";
     overlay.style.overflow = "hidden";
     const shadow = overlay.attachShadow({ mode: "open" });
@@ -173,9 +142,51 @@
     shadow.append(style, section);
     mount();
     if (followPlayer && document.querySelectorAll) tracking = setInterval(refresh, 350);
-    if (message.expiresIn) {
-      expiry = setTimeout(remove, Math.max(message.expiresIn, visible.minimumMs));
+    if (expiresAt) expiry = setTimeout(remove, Math.max(expiresAt - Date.now(), visible.minimumMs));
+  }
+
+  document.addEventListener?.("fullscreenchange", mount);
+  document.addEventListener?.("scroll", refresh, true);
+  globalThis.addEventListener?.("resize", refresh);
+  chrome.runtime.onMessage.addListener((message, sender, respond) => {
+    if (message.type === "overlaytrans.begin") {
+      remove();
+      latest = undefined;
+      reading.reset();
+      sessionId = message.sessionId;
+      preferences = message.options ?? {};
+      respond({ ok: true });
+      return;
     }
+    if (message.type !== "overlaytrans.show" && message.type !== "overlaytrans.hide") return;
+    if (message.sessionId && message.sessionId !== sessionId) {
+      respond({ ok: true });
+      return;
+    }
+    if (message.type === "overlaytrans.hide" && message.sessionId) sessionId = undefined;
+    if (message.sessionId && message.cue?.segment_id) {
+      const next = message.cue;
+      const late = overlay && latest && next.segment_id < latest.segment_id && reading.amend(next);
+      if (late) {
+        draw(latest, late, true);
+        respond({ ok: true });
+        return;
+      }
+      if (latest && (next.segment_id < latest.segment_id ||
+          (next.segment_id === latest.segment_id &&
+           (latest.status === "final" || next.revision <= latest.revision)))) {
+        respond({ ok: true });
+        return;
+      }
+      latest = next;
+    }
+    remove();
+    if (message.type === "overlaytrans.hide") { reading.reset(); respond({ ok: true }); return; }
+    const cue = message.cue;
+    if (!cue || typeof cue.source !== "string" || typeof cue.translation !== "string") return;
+    const visible = reading.present(cue);
+    expiresAt = message.expiresIn ? Date.now() + message.expiresIn : undefined;
+    draw(cue, visible, Boolean(message.sessionId));
     respond({ ok: true });
   });
 })();

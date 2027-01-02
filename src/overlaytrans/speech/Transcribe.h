@@ -8,6 +8,7 @@
 #include <string>
 
 namespace overlaytrans::speech {
+bool gpuAvailable(int device);
 using Recognizer = std::function<std::string(std::span<const float>)>;
 using StreamingRecognizer = std::function<std::string(std::span<const float>, std::uint64_t, bool)>;
 StreamingRecognizer loadAligned(const std::filesystem::path& model, std::optional<int> gpuDevice, int margin);

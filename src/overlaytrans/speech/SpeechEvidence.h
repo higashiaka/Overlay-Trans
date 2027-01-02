@@ -3,11 +3,12 @@
 #include <string_view>
 
 namespace overlaytrans::speech {
-// Three adjacent Silero windows (~96 ms) keep short interjections eligible.
+// Three adjacent Silero windows (~96 ms) keep short interjections eligible. At .3 quiet
+// replies pass; at .15 Whisper started to invent closing phrases over background music.
 inline bool containsVoice(std::span<const float> probabilities) {
     int run = 0;
     for (float p : probabilities) {
-        run = p >= .45f ? run + 1 : 0;
+        run = p >= .3f ? run + 1 : 0;
         if (run >= 3) return true;
     }
     return false;

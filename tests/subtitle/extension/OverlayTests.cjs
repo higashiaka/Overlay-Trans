@@ -96,3 +96,42 @@ test("late translations keep their reading time across new speech, revisions and
   send({type:"overlaytrans.hide"});
   assert.equal(timers.size,0);
 });
+
+test("late translations update the previous line without returning after their reading time",()=>{
+  let receive, now=1000, serial=0;
+  const timers=new Map();
+  const document={createElement:tag=>new Element(tag),documentElement:new Element("html")};
+  vm.runInNewContext(script,{document,Date:{now:()=>now},
+    setTimeout(fn,ms){timers.set(++serial,{fn,at:now+ms});return serial;},
+    clearTimeout(id){timers.delete(id);},
+    chrome:{runtime:{onMessage:{addListener:fn=>receive=fn}}}});
+  const show=(segment_id,revision,engine,translation,status="partial")=>receive({type:"overlaytrans.show",
+    sessionId:"tab",expiresIn:8000,cue:{segment_id,revision,engine,translation,source:"ja",status}},{},()=>{});
+  const count=()=>document.documentElement.children.length;
+  const lines=()=>document.documentElement.children.at(-1).shadowRoot.children[1].children
+    .filter(x=>x.className!=="source").map(x=>x.textContent);
+  receive({type:"overlaytrans.begin",sessionId:"tab"},{},()=>{});
+  show(1,1,"deepl","초안");
+  show(2,1,"original","次");
+  now+=500;
+  show(1,2,"llm","보정","final");
+  assert.deepEqual(lines(),["보정","次"]);
+  assert.equal(Math.min(...[...timers.values()].map(t=>t.at)),4000);
+  // The current line keeps its own deadline.
+  assert.equal(Math.max(...[...timers.values()].map(t=>t.at)),9000);
+  let before=count();
+  show(1,2,"llm","보정","final");
+  assert.equal(count(),before);
+  // A translation that was never displayed gets a full reading time.
+  show(3,1,"original","三");
+  now=4000;
+  show(2,2,"llm","두 번째","final");
+  assert.deepEqual(lines(),["두 번째","三"]);
+  show(3,2,"deepl","세 번째 초안");
+  show(4,1,"original","四");
+  now=12000;
+  before=count();
+  show(3,3,"llm","세 번째","final");
+  show(1,3,"llm","오래된 번역","final");
+  assert.equal(count(),before);
+});
