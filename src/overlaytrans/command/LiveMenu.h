@@ -103,6 +103,7 @@ inline network::LiveMenu liveMenu(std::filesystem::path initial, std::optional<i
         auto device = initialGpu;
         if (options.device == -1) device.reset();
         if (options.device >= 0) device = options.device;
+        if (device && !speech::gpuAvailable(*device)) device.reset();
         network::LiveEngines result;
         result.provider = provider;
         if (options.align) {

@@ -41,7 +41,7 @@ struct Stats {
     Latency llmWait, endpoint, ttft, deepL, llm, context, draftDelay;
     std::uint64_t earlyDrafts{}, emptyFinals{};
     std::uint64_t draftLoops{}, reviewLoops{};
-    std::uint64_t kept{}, stale{}, finalized{}, depth{};
+    std::uint64_t kept{}, stale{}, late{}, finalized{}, depth{};
     std::uint64_t skipped{}, refined{}, drafts{}, received{}, selected{}, peakLlm{};
     std::uint64_t inputTokens{}, outputTokens{}, fallbacks{}, characters{}, llmPaused{};
     std::map<std::string, std::uint64_t> llmFailures;
@@ -59,7 +59,7 @@ struct Stats {
             ",\"early_drafts\":" + std::to_string(earlyDrafts) + ",\"draft_loops\":" + std::to_string(draftLoops) +
             ",\"empty_stt_finals\":" + std::to_string(emptyFinals) +
             ",\"review_loops\":" + std::to_string(reviewLoops) + ",\"finalized\":" + std::to_string(finalized) +
-            ",\"stale\":" + std::to_string(stale) + ",\"peak_ready\":" + std::to_string(depth) +
+            ",\"stale\":" + std::to_string(stale) + ",\"late\":" + std::to_string(late) + ",\"peak_ready\":" + std::to_string(depth) +
             ",\"kept_rate\":" + rate(kept, drafts) +
             ",\"draft_rate\":" + rate(drafts, deepL.count()) +
             ",\"refine_rate\":" + rate(refined, llm.count()) +
@@ -114,11 +114,12 @@ struct Session {
     std::uint64_t frames{}, segment = 1, revision{}, finals{};
     LiveOptions options;
     Queue audio, transcripts, refinements, ready;
-    std::uint64_t shown{}, shownRevision{};
+    std::uint64_t shown{}, shownRevision{}, shownBefore{};
     Stats stats;
     std::string warning, partial;
     std::uint64_t partialSegment{}, earlyAttempt{}, earlySegment{};
     std::string earlySource, earlyDraft;
+    Clock::duration recognition{}; // Most recent finalized utterance that reached the model.
     Clock::time_point nextSummary = Clock::now() + 30s;
     std::optional<FrameResult> lastResponse;
     Clock::time_point sent;
@@ -158,10 +159,25 @@ struct Session {
         return true;
     }
 
-    bool expired(const Job& job, Clock::duration lifetime) {
+    // The renderer keeps the previous utterance above the current one, so its
+    // translation is still useful after the next utterance has appeared.
+    bool late(const LiveCue& cue) const {
+        return cue.segment < shown && cue.segment >= shownBefore &&
+            (cue.engine == "deepl" || (cue.engine == "llm" && cue.final));
+    }
+
+    // When recognition falls behind, starting a job that cannot finish in time makes
+    // every later one late too. Skip it while newer finalized speech is waiting.
+    bool hopeless(const Job& job, Clock::duration lifetime) {
+        if (!job.cue.final || Clock::now() - job.end + recognition < lifetime ||
+            std::none_of(audio.begin(), audio.end(), [](const Job& next) { return next.cue.final; })) return false;
+        return expired(job, {}, "slow_stt");
+    }
+
+    bool expired(const Job& job, Clock::duration lifetime, const char* cause = "") {
         if (Clock::now() - job.end < lifetime) return false;
         ++stats.expired;
-        if (job.cue.final) report(job.cue, "expired");
+        if (job.cue.final) report(job.cue, "expired", cause);
         finish(job);
         return true;
     }
@@ -354,7 +370,7 @@ struct LivePipeline::Impl {
                 }
             }
             if (s.expired(job, lifetime)) continue;
-            if (cue.segment < s.shown) { ++s.stats.stale; continue; }
+            if (cue.segment < s.shown && !s.late(cue)) { ++s.stats.stale; continue; }
             job.queued = llmEnd;
             s.publish(std::move(job));
         }
@@ -396,7 +412,8 @@ struct LivePipeline::Impl {
             auto& queue = (*active).*input;
             Job job = std::move(queue.front());
             queue.pop_front();
-            if (active->expired(job, lifetime)) continue;
+            if (active->expired(job, lifetime, stt ? "slow_stt" : "")) continue;
+            if (stt && active->hopeless(job, lifetime)) continue;
             const auto current = generation;
             const auto mode = active->mode;
             auto engines = active->engines;
@@ -448,6 +465,8 @@ struct LivePipeline::Impl {
             if (stt) {
                 if (job.cue.final && !failed && job.cue.text.source.empty()) ++s.stats.emptyFinals;
                 if (job.cue.final) s.stats.endpoint.add(ms(job.queued - job.end));
+                // Silence rejected before the model says nothing about its speed.
+                if (job.cue.final && !job.cue.text.source.empty()) s.recognition = completed - begin;
                 s.stats.rtf.add(elapsed / job.cue.text.durationMs);
                 log.stage(current, job.cue.segment, job.cue.revision,
                     job.cue.final ? "STT" : "STT-partial", job.cue.text.source,
@@ -502,7 +521,7 @@ struct LivePipeline::Impl {
                 s.finish(job);
                 continue;
             }
-            if (s.expired(job, lifetime)) continue;
+            if (s.expired(job, lifetime, stt ? "slow_stt" : "")) continue;
             if (!stt && engines->refine && job.cue.final && job.cue.engine != "original")
                 s.context.remember(job.cue.endMs, job.cue.text.source, job.cue.text.translation, job.cue.segment);
             job.queued = completed;
@@ -669,13 +688,18 @@ std::optional<FrameResult> LivePipeline::push(const std::string& id, Frame frame
         auto job = std::move(s.ready.front());
         s.ready.pop_front();
         if (s.expired(job, impl_->lifetime)) continue;
-        if (job.cue.segment < s.shown || (job.cue.segment == s.shown && job.cue.revision <= s.shownRevision)) {
+        const bool late = s.late(job.cue);
+        if ((job.cue.segment < s.shown && !late) || (job.cue.segment == s.shown && job.cue.revision <= s.shownRevision)) {
             ++s.stats.stale;
             s.finish(job);
             continue;
         }
-        s.shown = job.cue.segment;
-        s.shownRevision = job.cue.revision;
+        if (late) ++s.stats.late;
+        else {
+            if (job.cue.segment != s.shown) s.shownBefore = s.shown;
+            s.shown = job.cue.segment;
+            s.shownRevision = job.cue.revision;
+        }
         const auto now = Clock::now();
         s.stats.dispatchWait.add(ms(now - job.queued));
         if (job.cue.engine == "deepl" && !job.detached) s.stats.draftDelay.add(ms(now - job.end));

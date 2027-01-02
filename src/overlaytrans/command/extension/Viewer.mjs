@@ -4,7 +4,7 @@ let previousText, previousExpiry;
 const $ = id => document.querySelector(id);
 const video = $("video"), caption = $("#caption"), mode = $("#delay"), slider = $("#seconds");
 let recorder, url, timer, expiry, current, showSource, delay = 0;
-let latest;
+let latest, expiresAt;
 const samples = [], pending = new Set();
 
 function draw() {
@@ -22,6 +22,29 @@ export function reset() {
   draw();
 }
 
+function showPrevious(visible) {
+  clearTimeout(previousExpiry);
+  previousText = visible.previous;
+  if (previousText) previousExpiry = setTimeout(()=>{previousText=undefined;draw();},visible.previousMs);
+  draw();
+}
+
+function expire(visible) {
+  clearTimeout(expiry);
+  expiry = setTimeout(() => { current = null; draw(); }, Math.max(expiresAt - Date.now(), visible.minimumMs));
+}
+
+// The log keeps the best translation even when its line is no longer on screen.
+function amend(cue) {
+  if (!["deepl", "llm"].includes(cue.engine)) return;
+  const row = [...$("article").children].find(row => row.dataset.segment === String(cue.segment_id));
+  if (row) row.textContent = cue.source + "\n" + cue.translation;
+  const visible = current && reading.amend(cue);
+  if (!visible) return;
+  showPrevious(visible);
+  expire(visible);
+}
+
 export function render(cue) {
   if (Number.isFinite(cue.latency_ms)) {
     samples.push(cue.latency_ms / 1000);
@@ -29,19 +52,17 @@ export function render(cue) {
   }
   const handle = setTimeout(() => {
     pending.delete(handle);
-    if (latest && (latest.segment_id > cue.segment_id ||
-        (latest.segment_id === cue.segment_id && latest.revision >= cue.revision))) return;
+    if (latest?.segment_id > cue.segment_id) return amend(cue);
+    if (latest?.segment_id === cue.segment_id && latest.revision >= cue.revision) return;
     const replace = latest?.segment_id === cue.segment_id;
     latest = current = cue;
     const visible = reading.present(cue);
-    clearTimeout(previousExpiry);
-    previousText = visible.previous;
-    if (previousText) previousExpiry = setTimeout(()=>{previousText=undefined;draw();},visible.previousMs);
-    draw();
-    clearTimeout(expiry);
-    expiry = setTimeout(() => { current = null; draw(); }, Math.max(cue.expires_in_ms ?? 8000,visible.minimumMs));
+    showPrevious(visible);
+    expiresAt = Date.now() + (cue.expires_in_ms ?? 8000);
+    expire(visible);
     const row = (replace && $("article").firstElementChild) || document.createElement("p");
     row.textContent = cue.source + "\n" + cue.translation;
+    row.dataset.segment = cue.segment_id ?? "";
     const log = $("article");
     log.prepend(row);
     if (log.children.length > 200) log.lastChild.remove();

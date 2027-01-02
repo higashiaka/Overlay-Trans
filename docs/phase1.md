@@ -35,7 +35,7 @@ DeepL을 명령에서 고정하려면 `DEEPL_API_KEY`를 설정한 뒤 실행한
 | 필드 | 의미 |
 |---|---|
 | session_id | 서버에서 발급한 세션 ID. 클라이언트 검증 후 화면에 전달하지 않는다. |
-| segment_id, revision | 세션 내 발화 번호와 발화 내 버전. 각각 1부터 시작하며 중간 버전 생략 가능 |
+| segment_id, revision | 세션 내 발화 번호와 발화 내 버전. 각각 1부터 시작하며 중간 버전 생략 가능. 직전 발화의 번역은 다음 발화의 자막보다 늦게 올 수 있다 |
 | status | partial 또는 final |
 | start_ms, end_ms | 첫 프레임 기준 100ms 단위 유성 구간. 시작 포함, 끝 제외 |
 | duration_ms | 기존 모델 입력 길이. 프리롤과 종료 무음 포함 |
@@ -49,7 +49,7 @@ DeepL을 명령에서 고정하려면 `DEEPL_API_KEY`를 설정한 뒤 실행한
 - stt_ms, translation_ms는 단계별 실행 시간이다. rtf는 각 인식 실행 시간을 해당 입력 길이로 나눈 값이다. 중간 결과도 포함한다.
 - from_start_ms와 from_end_ms는 확정 자막만 집계한다. 첫 유성 프레임 수신 시각에서 100ms를 뺀 값과 마지막 유성 프레임 수신 시각을 각각 기준으로 삼아 서버가 응답 자막을 꺼낼 때까지 측정한다. 종료 무음 대기는 포함한다. 브라우저 캡처, 업로드 전 대기와 화면 렌더링은 측정 범위 밖이다.
 - count는 세션 누적 건수다. mean과 p50/p95/p99는 최근 최대 256건을 대상으로 하며 백분위수는 nearest-rank 방식이다. 빈 창에서는 0을 반환한다.
-- dropped는 상한 초과 확정 발화, expired는 만료, failed는 처리 오류, merged는 오래된 중간 결과, delivered는 전송 대상으로 꺼낸 자막 수다. peak_finals와 pending_finals는 확정 작업 최고치와 현재 개수다. audio_queue, translation_queue, cue_queue는 각 대기열 길이다.
+- dropped는 상한 초과 확정 발화, expired는 만료, failed는 처리 오류, merged는 오래된 중간 결과, delivered는 전송 대상으로 꺼낸 자막 수다. late는 다음 발화가 표시된 뒤에 보낸 직전 발화의 번역, stale은 그보다 늦어 버린 결과 수다. peak_finals와 pending_finals는 확정 작업 최고치와 현재 개수다. audio_queue, translation_queue, cue_queue는 각 대기열 길이다.
 
 ## 검증과 재현
 

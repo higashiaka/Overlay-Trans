@@ -155,7 +155,9 @@ export async function run([exe,plan,dir,mode,selected,history,glossary], home) {
   server.listen(0,"127.0.0.1");
   await once(server,"listening");
   try {
-    const env = {...process.env,OVERLAYTRANS_PROFILE_SECRET:secret,
+    // CPU recognition of the recommended model is slower than real time. The server
+    // returns to the CPU by itself when this device does not exist.
+    const env = {OVERLAYTRANS_WHISPER_GPU:"0",...process.env,OVERLAYTRANS_PROFILE_SECRET:secret,
       OVERLAYTRANS_PROFILE_PORT:String(server.address().port),OVERLAYTRANS_HISTORY_MS:String(Number(launch.history)*1000),
       OVERLAYTRANS_GLOSSARY:launch.glossary,OVERLAYTRANS_PLAN_RESUME:previous?.chat ? "1" : "0",
       OVERLAYTRANS_PLAN_PREFERENCE:mode === "review" ? "GPT-6-Luna" : ""};

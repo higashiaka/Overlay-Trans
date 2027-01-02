@@ -103,6 +103,8 @@ test("explains why external review failed", () => {
   assert.match(warning("consent"), /동의 필요/);
   for (const unknown of ["future", "constructor"])
     assert.equal(warning(unknown), "외부 LLM 번역 실패 (100~900ms)");
+  assert.match(warningText("expired segment=3 range_ms=0-100 reason=slow_stt"), /방송보다 느림.*\(0~100ms\)/);
+  assert.equal(warningText("expired segment=3 range_ms=0-100"), "자막 지연 또는 누락 (0~100ms)");
   assert.equal(warningText("deepl_failed segment=1 range_ms=0-100"), "DeepL 번역 실패 (0~100ms)");
 });
 

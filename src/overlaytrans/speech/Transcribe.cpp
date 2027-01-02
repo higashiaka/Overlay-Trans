@@ -78,19 +78,20 @@ Recognizer loadRecognizer(const std::filesystem::path& model, const std::string&
     return loadSpeechModel(model, gpuDevice)(language, config::setting("OVERLAYTRANS_AUDIO_MARGIN_MS", 0, 0, 30000));
 }
 
+bool gpuAvailable(int device) {
+    int available = 0;
+    for (std::size_t i = 0; i < ggml_backend_dev_count(); ++i) {
+        const auto type = ggml_backend_dev_type(ggml_backend_dev_get(i));
+        if (type == GGML_BACKEND_DEVICE_TYPE_GPU || type == GGML_BACKEND_DEVICE_TYPE_IGPU) ++available;
+    }
+    return device >= 0 && device < available;
+}
+
 static std::shared_ptr<whisper_context> openContext(const std::filesystem::path& model,
                                                     std::optional<int> gpuDevice, bool aligned) {
-    if (gpuDevice) {
-        int available = 0;
-        for (std::size_t i = 0; i < ggml_backend_dev_count(); ++i) {
-            const auto type = ggml_backend_dev_type(ggml_backend_dev_get(i));
-            if (type == GGML_BACKEND_DEVICE_TYPE_GPU || type == GGML_BACKEND_DEVICE_TYPE_IGPU)
-                ++available;
-        }
-        if (*gpuDevice < 0 || *gpuDevice >= available) {
-            std::cerr << "Whisper GPU unavailable, using CPU\n";
-            gpuDevice.reset();
-        }
+    if (gpuDevice && !gpuAvailable(*gpuDevice)) {
+        std::cerr << "Whisper GPU unavailable, using CPU\n";
+        gpuDevice.reset();
     }
 
     // Load through filesystem streams so Windows model paths can contain Unicode.
@@ -98,8 +99,9 @@ static std::shared_ptr<whisper_context> openContext(const std::filesystem::path&
     if (!input) throw std::runtime_error("Cannot open speech model");
     auto loader = streamLoader(input);
     auto contextOptions = whisper_context_default_params();
+    // Flash attention was slower on both Vulkan (RX 6600) and the CPU, and DTW alignment does not support it.
+    contextOptions.flash_attn = false;
     if (aligned) {
-        contextOptions.flash_attn = false;
         contextOptions.dtw_token_timestamps = true;
         contextOptions.dtw_aheads_preset = WHISPER_AHEADS_N_TOP_MOST;
         contextOptions.dtw_n_top = 1;
